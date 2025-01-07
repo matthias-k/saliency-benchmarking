@@ -33,7 +33,7 @@ def antonio_gaussian(img, fc):
     n = max(sn, sm)
     n = n + (n % 2)
     n = 2**int(np.ceil(np.log2(n)))
-    
+
     # frequencies:
     fx, fy = np.meshgrid(np.arange(0,n), np.arange(0, n))
     fx = fx-n/2
@@ -48,16 +48,16 @@ def antonio_gaussian(img, fc):
 
     # convolve (in Fourier domain) each color band:
     BF = np.zeros((n,n))
-    
+
     BF = np.real(
         np.fft.ifft2(
             np.fft.fft2(img, [n,n]) * gf
         )
     )
-    
+
     # crop output to have same size than the input
     BF = BF[:sn,:sm]
-    
+
     return BF
 
 
@@ -128,7 +128,7 @@ class EqualizedSaliencyMapModel(SaliencyMapModel):
 #            self.archive = rarfile.RarFile.open(self.archive_file)
 #        else:
 #            raise ValueError(archive_ext)
-#        
+#
 #
 #        files = os.listdir(directory)
 #        stems = [os.path.splitext(f)[0] for f in files]
@@ -199,7 +199,7 @@ class TarFileLikeZipFile(object):
 #
 #
 class PredictionsFromArchiveMixin(object):
-    def __init__(self, stimuli, archive_file, *args, **kwargs):
+    def __init__(self, stimuli, archive_file, allow_duplicates=False, *args, **kwargs):
         if not isinstance(stimuli, FileStimuli):
             raise TypeError('PredictionsFromArchiveMixin works only with FileStimuli!')
 
@@ -211,6 +211,7 @@ class PredictionsFromArchiveMixin(object):
         print("stimuli.cached", stimuli.cached)
         print("stimuli", len(stimuli.stimuli._cache))
         self.archive_file = archive_file
+        self.allow_duplicates = allow_duplicates
         _, archive_ext = os.path.splitext(self.archive_file)
         if archive_ext.lower() == '.zip':
             self.archive = zipfile.ZipFile(self.archive_file)
@@ -222,7 +223,7 @@ class PredictionsFromArchiveMixin(object):
             self.archive = rarfile.RarFile(self.archive_file)
         else:
             raise ValueError(archive_file)
-        
+
         files = self.archive.namelist()
         files = [f for f in files if not '.ds_store' in f.lower()]
         files = [f for f in files if not '__macosx' in f.lower()]
@@ -230,21 +231,40 @@ class PredictionsFromArchiveMixin(object):
 
         stimuli_files = get_minimal_unique_filenames(stimuli.filenames)
         stimuli_stems = [os.path.splitext(f)[0] for f in stimuli_files]
-        
+
         prediction_filenames = []
         for stimuli_stem in stimuli_stems:
             candidates = [stem for stem in stems if stem.endswith(stimuli_stem)]
             if not candidates:
                 raise ValueError("Can't find file for {}".format(stimuli_stem))
             if len(candidates) > 1:
-                raise ValueError("Multiple candidates for {}: {}", stimuli_stem, candidates)
-            
+                if not self.allow_duplicates:
+                    raise ValueError("Multiple candidates for {}: {}", stimuli_stem, candidates)
+
+                print("Testing duplicates for {}".format(candidates))
+
+                predictions = []
+                for candidate in candidates:
+                    target_filename = files[stems.index(candidate)]
+                    predictions.append(self._load_file(target_filename))
+
+                predictions = np.array(predictions)
+
+                stds = np.std(predictions, axis=0)
+                maximum_variance = np.max(stds)
+
+                if maximum_variance > 0:
+                    raise ValueError("Multiple different candidates for {} with variance {}: {}".format(stimuli_stem, maximum_variance, candidates))
+
+                else:
+                    candidates = [candidates[0]]
+
             target_stem, = candidates
             target_index = stems.index(target_stem)
             target_filename = files[target_index]
-            
+
             prediction_filenames.append(target_filename)
-            
+
 
         self.files = prediction_filenames
 
@@ -256,9 +276,9 @@ class PredictionsFromArchiveMixin(object):
 
     def _load_file(self, filename):
         _, ext = os.path.splitext(filename)
-        
+
         content = self.archive.open(filename)
-        
+
         if ext.lower() in ['.png', '.jpg', '.jpeg', '.tiff']:
             return imread(content).astype(float)
         elif ext.lower() == '.npy':

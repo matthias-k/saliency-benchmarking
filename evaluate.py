@@ -114,7 +114,8 @@ def load_saliency_map_model(dataset_name, location):
     stimuli = load_dataset(dataset_name)
     if os.path.isfile(location):
         if SaliencyMapModelFromArchive.can_handle(location):
-            model = SaliencyMapModelFromArchive(stimuli, location, caching=False)
+            allow_duplicates = dataset_name.lower() == 'coco-freeview'
+            model = SaliencyMapModelFromArchive(stimuli, location, allow_duplicates=allow_duplicates, caching=False)
         else:
             model = HDF5SaliencyMapModel(stimuli, location, caching=False)
 
