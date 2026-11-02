@@ -110,6 +110,11 @@ Guideline (not a fixed rule): about **two models per six months, per dataset** (
 count separately), per **group** (not per sender address; if authors explain that different people
 work on independent models, that is usually accepted).
 
+* Several senders can be one group: compare archive names, checksums (`md5sum`) and mail wording
+  across recent submissions. The user is willing to count independent projects within a group (e.g.
+  different students) separately, but wants an explanation. Mails about this stay constructive:
+  assume colleagues, ask which submissions belong to which project, else which ones to evaluate.
+
 * A submission only counts once the authors **received its results**. Failed submissions (e.g. broken
   archives) and evaluations whose results were not sent yet don't use up a slot.
 * An update that arrives before the authors got results for the earlier submission (e.g. a bug fix)
