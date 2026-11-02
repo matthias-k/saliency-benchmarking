@@ -4,8 +4,8 @@
 # <submission>/logs/slurm-<jobid>.out.
 # usage: ./eval-sbatch.sh submissions/<dir> [evaluate.py command, default: process-location] [extra args]
 
-# GPU batch jobs on 2080-galvani fail at start (signal 53) when submitted from a compute node (works from
-# the login node galvani-lustre; tested 2026-11-02). Partition bethge works from compute nodes too.
+# GPU batch jobs can fail at start (exit code 0:53) when submitted from a compute node, on 2080-galvani and
+# (sometimes) bethge; submitting from the login node galvani-lustre works (2026-11-02).
 PARTITION=${PARTITION:-bethge}
 
 location=${1%/}

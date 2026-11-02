@@ -91,6 +91,10 @@ flags or moves mails):
    Long runs (probabilistic models, especially CAT2000 with 2000 large images) go to SLURM as batch
    job: `./eval-sbatch.sh submissions/<dir>` (2080 Ti on partition `bethge`, enough for all evals;
    job output in `logs/slurm-<jobid>.out`; check with `squeue -u $USER` / `sacct -j <jobid>`).
+   Submit from the login node: `ssh galvani-lustre 'cd <repo> && ./eval-sbatch.sh submissions/<dir>'`
+   (the user keeps an SSH master connection open; `ssh -O check galvani-lustre`). GPU jobs submitted
+   from a compute node can fail at start with exit code 0:53 (seen on `2080-galvani` and `bethge`).
+   After submitting, check that the job actually started (`sacct -j <jobid>`, a new log in `logs/`).
    Caching: if `results/*.csv` exists, the evaluation is skipped; a `results/*.npz` without csv is
    resumed as a cache. So delete a partial npz if the submission/config changed since that run.
 4. Results mails: **one mail per model and dataset**, body = unchanged `print-results` output (never
