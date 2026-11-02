@@ -42,7 +42,9 @@ flags or moves mails):
   `scripts/mail.py thread UID|MESSAGE-ID` (whole thread across all folders, with tags),
   `scripts/mail.py save-mail UID submissions/<dir>` (→ `mail.eml` without attachment payloads).
 * UIDs are per folder and change when the user moves a mail (e.g. to `Processed`), so never store
-  them; mails are referenced by their `Message-ID` header.
+  them; mails are referenced by their `Message-ID` header. When pointing the user to a mail (e.g. which
+  one to reply to), name it as Thunderbird shows it: sender, date/time, subject (Thunderbird doesn't
+  show Message-IDs or UIDs).
 * Folders: `INBOX` holds open threads **including the user's own replies** (sent mails are moved
   there for Thunderbird's thread view; `Sent` is stale since 2023). `Processed` = handled threads
   (moved there by the user), `Archive/<year>`. Unread (`*`) roughly means "not yet looked at".
