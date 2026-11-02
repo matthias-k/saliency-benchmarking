@@ -14,3 +14,4 @@ tmp/
 extern/
 libmkuemmerer/
 *.pyc
+mail.ini
