@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only access to the benchmark submission mailbox.
+"""Access to the benchmark submission mailbox: read-only, except for setting Thunderbird tags.
 
-Mailboxes are always opened read-only (EXAMINE) and messages fetched with BODY.PEEK,
-so no flags (\\Seen, ...) are ever changed on the server. Standard library only.
+Mailboxes are opened read-only (EXAMINE) and messages fetched with BODY.PEEK, so no flags
+(\\Seen, ...) are changed on the server. The only exception is the `tag` command, which opens
+the folder read-write and can only add/remove the tag keywords in TAGS. Standard library only.
 
 Config: mail.ini in the repository root (git-ignored; must be chmod 600):
 
@@ -20,6 +21,7 @@ usage:
     scripts/mail.py [--folder F] save UID [--out Inbox]
     scripts/mail.py [--folder F] save-mail UID submissions/<dir>   # mail.eml without attachment payloads
     scripts/mail.py [--folder F] thread UID|MESSAGE-ID             # whole thread across all folders
+    scripts/mail.py [--folder F] tag UID +WIP -WaitForInfo          # add/remove Thunderbird tags
 
 Mails are referenced by their Message-ID header: UIDs change when a mail is moved to another folder.
 """
@@ -319,6 +321,38 @@ def cmd_thread(config, args):
         print(f'{"":>36}{message_id(headers)}')
 
 
+def cmd_tag(config, args):
+    changes = []
+    for change in args.changes:
+        sign, name = change[:1], change[1:]
+        if sign not in '+-' or name not in TAGS:
+            sys.exit(f'invalid tag change {change!r}; use +TAG or -TAG with TAG in {", ".join(TAGS)}')
+        changes.append((sign, TAGS[name]))
+
+    folder = args.folder or config.get('folder', 'INBOX')
+    with connect(config) as conn:
+        # the only place where a folder is opened read-write; only tag keywords are ever stored
+        typ, _ = conn.select(_quote(folder))
+        if typ != 'OK':
+            sys.exit(f'cannot open folder {folder}')
+
+        def describe():
+            typ, data = conn.uid('FETCH', args.uid, '(FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])')
+            if typ != 'OK' or not data or data[0] is None:
+                sys.exit(f'cannot fetch message {args.uid}')
+            return email.message_from_bytes(data[0][1], policy=default_policy), _flags(data[0][0])
+
+        headers, flags = describe()
+        print(f'{folder}/{args.uid}: {_decode(headers["From"])} | {_decode(headers["Subject"])}')
+        print(f'  before: {", ".join(tag_names(flags)) or "-"}')
+        for sign, keyword in changes:
+            typ, _ = conn.uid('STORE', args.uid, f'{sign}FLAGS.SILENT', f'({keyword})')
+            if typ != 'OK':
+                sys.exit(f'setting {sign}{keyword} failed')
+        _, flags = describe()
+        print(f'  after:  {", ".join(tag_names(flags)) or "-"}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--folder', help='mailbox folder (default: from config, else INBOX)')
@@ -356,7 +390,19 @@ def main():
     p.add_argument('message', help='UID (in --folder) or Message-ID including <>')
     p.set_defaults(func=cmd_thread)
 
-    args = parser.parse_args()
+    p = subparsers.add_parser('tag', help='add/remove Thunderbird tags (the only write operation)')
+    p.add_argument('uid')
+    p.add_argument('changes', nargs='*', metavar='+TAG|-TAG')
+    p.set_defaults(func=cmd_tag)
+
+    # '-TAG' looks like an option to argparse, so collect those for `tag` from the unknown arguments
+    args, unknown = parser.parse_known_args()
+    if args.command == 'tag':
+        args.changes += unknown
+        if not args.changes:
+            parser.error('tag: no tag changes given')
+    elif unknown:
+        parser.error(f'unrecognized arguments: {" ".join(unknown)}')
     args.func(load_config(), args)
 
 
