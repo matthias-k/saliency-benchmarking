@@ -90,8 +90,12 @@ flags or moves mails):
    job output in `logs/slurm-<jobid>.out`; check with `squeue -u $USER` / `sacct -j <jobid>`).
    Caching: if `results/*.csv` exists, the evaluation is skipped; a `results/*.npz` without csv is
    resumed as a cache. So delete a partial npz if the submission/config changed since that run.
-4. Hand the printed mail text to the user for sending, as a reply to the **newest** mail of the thread
-   (`scripts/mail.py thread '<message_id>'`), which may be a later follow-up.
+4. Results mails: **one mail per model and dataset**, body = unchanged `print-results` output (never
+   retype scores). The user prints and sends them; `print-results` shows the submission mail
+   (`mail.eml`) first. The agent gives the commands, says which mail each one replies to (the
+   **newest** mail of the thread, `scripts/mail.py thread '<message_id>'`, may be a later follow-up)
+   and suggests a short prelude (a sentence or two: apology for delays, superseded versions not
+   evaluated, submission-limit note, "more results follow in separate mails").
 
 ### Submission limits (anti-overfitting)
 
