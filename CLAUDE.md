@@ -98,6 +98,9 @@ flags or moves mails):
    **newest** mail of the thread, `scripts/mail.py thread '<message_id>'`, may be a later follow-up)
    and suggests a short prelude (a sentence or two: apology for delays, superseded versions not
    evaluated, submission-limit note, "more results follow in separate mails").
+   Give mail drafts and preludes as plain text in a code block (no `>` quoting), ready to copy.
+   The user's style: "Hi <first name>," ... "Best,\n   Matthias"; apologies for delays name a short
+   honest reason (behind with evaluations, reworking the pipeline).
 
 ### Submission limits (anti-overfitting)
 
