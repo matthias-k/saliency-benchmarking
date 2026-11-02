@@ -134,7 +134,10 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
 ## Making a submission public / updating the website
 
 1. In `config.yaml` set `public: true` and fill `display:` (`name`, `published`, `code` as markdown links).
-2. `make update-website-data` (inside the container) → `make update-local-website` → review → `make push-website`.
+2. `./run_singularity_server.sh make update-website-data` (writes `html/data.json`) →
+   `PATH=/mnt/lustre/work/bethge/mkuemmerer31/miniconda3/envs/saliency-benchmark/bin:$PATH make update-local-website`
+   (`render.py` needs `staticjinja`, which is not in the container) → review `git -C html diff` →
+   `make push-website` (only with the user's approval).
 
 ## Future: r3
 
