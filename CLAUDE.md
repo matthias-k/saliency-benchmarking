@@ -71,6 +71,27 @@ benchmark mailbox, readable via `scripts/mail.py` (read-only; never changes flag
 4. Hand the printed mail text to the user for sending, as a reply to the **newest** mail of the thread
    (`scripts/mail.py thread '<message_id>'`), which may be a later follow-up.
 
+### Submission limits (anti-overfitting)
+
+To avoid overfitting to the benchmark, authors may not evaluate too many models within a short time.
+Guideline (not a fixed rule): about **two models per six months, per dataset** (MIT300 and CAT2000
+count separately), per **group** (not per sender address; if authors explain that different people
+work on independent models, that is usually accepted).
+
+* A submission only counts once the authors **received its results**. Failed submissions (e.g. broken
+  archives) and evaluations whose results were not sent yet don't use up a slot.
+* An update that arrives before the authors got results for the earlier submission (e.g. a bug fix)
+  replaces it: evaluate only the newest one, so the authors don't lose a slot.
+* Before evaluating, count the group's submissions with sent results in the last six months for that
+  dataset (`grep -l <address> submissions/*/config.yaml`, then check the mail threads for sent
+  results; also look for colleagues from the same group/domain).
+* Limit reached, or several models submitted at once → don't evaluate yet; draft a mail based on
+  `templates/mail_multiple_submissions.txt` (evaluate all now and then wait a few months, or choose).
+* When unsure whether the limit applies, ask the user instead of evaluating.
+
+Other mail templates: `templates/mail_probabilistic_not_normalized.txt` (predictions declared
+probabilistic, but `exp` of them doesn't sum to 1).
+
 ### Failed submissions
 
 **Never modify, repack, or "fix" a submitter's predictions** (not even extracting the right subfolder
