@@ -18,6 +18,10 @@ usage:
     scripts/mail.py [--folder F] list [--since 2026-01-01] [--unseen] [--from X] [--subject X] [--text X] [--tag TAG] [--untagged] [--all-folders] [--limit 20]
     scripts/mail.py [--folder F] show UID
     scripts/mail.py [--folder F] save UID [--out Inbox]
+    scripts/mail.py [--folder F] save-mail UID submissions/<dir>   # mail.eml without attachment payloads
+    scripts/mail.py [--folder F] thread UID|MESSAGE-ID             # whole thread across all folders
+
+Mails are referenced by their Message-ID header: UIDs change when a mail is moved to another folder.
 """
 import argparse
 import configparser
@@ -202,6 +206,7 @@ def cmd_show(config, args):
     print(f'To:      {_decode(msg["To"])}')
     print(f'Date:    {msg["Date"]}')
     print(f'Subject: {_decode(msg["Subject"])}')
+    print(f'Message-ID: {message_id(msg)}')
     print(f'Tags:    {", ".join(tag_names(flags)) or "-"}')
     for part, filename in attachments(msg):
         size = len(part.get_payload(decode=True) or b'')
@@ -240,6 +245,80 @@ def cmd_save(config, args):
     print(directory)
 
 
+def strip_attachments(msg):
+    """Replace attachment payloads by a short placeholder text (in place)."""
+    for part in msg.walk():
+        if part.is_attachment():
+            filename = part.get_filename()
+            size = len(part.get_payload(decode=True) or b'')
+            del part['Content-Transfer-Encoding']
+            part.replace_header('Content-Type', 'text/plain; charset="utf-8"')
+            part.set_payload(f'[attachment removed: {filename}, {size} bytes]\n')
+    return msg
+
+
+def cmd_save_mail(config, args):
+    target = os.path.join(args.directory, 'mail.eml')
+    if os.path.exists(target):
+        sys.exit(f'{target} exists already')
+    with connect(config, args.folder or config.get('folder', 'INBOX')) as conn:
+        msg, _ = fetch_message(conn, args.uid)
+    with open(target, 'wb') as f:
+        f.write(strip_attachments(msg).as_bytes())
+    print(f'saved: {target}')
+    print(f'message_id: "{message_id(msg)}"')
+
+
+def _message_ids(value):
+    return re.findall(r'<[^<>\s]+>', value or '')
+
+
+def message_id(msg):
+    return ' '.join(str(msg['Message-ID'] or '').split())
+
+
+def cmd_thread(config, args):
+    with connect(config) as conn:
+        if args.message.startswith('<'):
+            known = {args.message}
+        else:
+            select_readonly(conn, args.folder or config.get('folder', 'INBOX'))
+            msg, _ = fetch_message(conn, args.message)
+            known = {message_id(msg)}
+
+        # transitive closure over Message-ID / References / In-Reply-To, across all folders
+        folders = list_folders(conn)
+        found = {}  # (folder, uid) -> (headers, flags)
+        searched = set()
+        while known - searched:
+            wanted = sorted(known - searched)[0]
+            searched.add(wanted)
+            for folder in folders:
+                select_readonly(conn, folder)
+                uids = set()
+                for header in ['Message-ID', 'References', 'In-Reply-To']:
+                    typ, data = conn.uid('SEARCH', 'HEADER', header, _quote(wanted))
+                    if typ == 'OK':
+                        uids.update(data[0].split())
+                for uid in uids:
+                    if (folder, uid) in found:
+                        continue
+                    typ, data = conn.uid('FETCH', uid, '(FLAGS BODY.PEEK[HEADER.FIELDS '
+                                                       '(FROM SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)])')
+                    headers = email.message_from_bytes(data[0][1], policy=default_policy)
+                    found[(folder, uid)] = (headers, _flags(data[0][0]))
+                    for field in ['Message-ID', 'References', 'In-Reply-To']:
+                        known.update(_message_ids(headers[field]))
+
+    rows = sorted(found.items(), key=lambda item: message_date(item[1][0]) or datetime.min)
+    for (folder, uid), (headers, flags) in rows:
+        seen = ' ' if '\\Seen' in flags else '*'
+        tags = ','.join(tag_names(flags))
+        print(f'{message_date(headers):%Y-%m-%d %H:%M} {folder:>10}/{uid.decode():<5} {seen} {tags:11} '
+              f'{_decode(headers["From"])[:35]:35}  {_decode(headers["Subject"])[:60]}')
+        print(f'{"":>36}{message_id(headers)}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--folder', help='mailbox folder (default: from config, else INBOX)')
@@ -267,6 +346,15 @@ def main():
     p.add_argument('uid')
     p.add_argument('--out', default='Inbox')
     p.set_defaults(func=cmd_save)
+
+    p = subparsers.add_parser('save-mail', help='save mail without attachment payloads as <directory>/mail.eml')
+    p.add_argument('uid')
+    p.add_argument('directory')
+    p.set_defaults(func=cmd_save_mail)
+
+    p = subparsers.add_parser('thread', help='show the whole thread of a mail across all folders')
+    p.add_argument('message', help='UID (in --folder) or Message-ID including <>')
+    p.set_defaults(func=cmd_thread)
 
     args = parser.parse_args()
     args.func(load_config(), args)

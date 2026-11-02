@@ -233,6 +233,7 @@ display_schema = schema.Schema({
 submission_spec = schema.Schema({
     schema.Optional('mail'): str,
     schema.Optional('date'): str,
+    schema.Optional('message_id'): str,  # Message-ID header of the mail that delivered these predictions
 })
 
 evaluation_spec = schema.Schema({
@@ -550,6 +551,7 @@ def _setup_model(date, probabilistic, location, dataset, submissions_directory, 
         f.write("submission:\n")
         f.write("  mail: null\n")
         f.write("  date: null\n")
+        f.write("  message_id: null\n")
         f.write("display:\n")
         f.write("  #name:\n")
         f.write("  #published:\n")

@@ -35,7 +35,7 @@ singularity exec -p --nv \
         --bind $tmp_dir/.vim:/home/bethge/mkuemmerer31/.vim \
         --bind /scratch_local \
         --bind /mnt/lustre/work/bethge \
-        $LOCAL_IMAGE $@
+        $LOCAL_IMAGE "$@"
 status=$?
 
 rm -rf $tmp_dir
