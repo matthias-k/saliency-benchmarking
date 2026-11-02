@@ -15,7 +15,7 @@ Config: mail.ini in the repository root (git-ignored; must be chmod 600):
 
 usage:
     scripts/mail.py folders
-    scripts/mail.py [--folder F] list [--since 2026-01-01] [--unseen] [--from X] [--subject X] [--text X] [--all-folders] [--limit 20]
+    scripts/mail.py [--folder F] list [--since 2026-01-01] [--unseen] [--from X] [--subject X] [--text X] [--tag TAG] [--untagged] [--all-folders] [--limit 20]
     scripts/mail.py [--folder F] show UID
     scripts/mail.py [--folder F] save UID [--out Inbox]
 """
@@ -35,6 +35,13 @@ import sys
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'mail.ini')
 URL_PATTERN = re.compile(r'https?://[^\s<>"\')\]]+')
+# Thunderbird tags are stored as IMAP keywords; the names are only defined in the local Thunderbird config
+TAGS = {
+    'TODO': '$label4',
+    'WIP': 'work_in_progress',
+    'WaitForInfo': 'waitforinfo',  # asked the authors for information, blocked until they answer
+    'Done': '$label1',
+}
 
 
 def load_config(path=CONFIG_PATH):
@@ -93,11 +100,20 @@ def _decode(value):
     return str(make_header(decode_header(value)))
 
 
+def tag_names(flags):
+    keywords = flags.split()
+    return [name for name, keyword in TAGS.items() if keyword in keywords]
+
+
+def _flags(fetch_response):
+    return re.search(rb'FLAGS \(([^)]*)\)', fetch_response).group(1).decode()
+
+
 def fetch_message(conn, uid):
-    typ, data = conn.uid('FETCH', uid, '(BODY.PEEK[])')
+    typ, data = conn.uid('FETCH', uid, '(FLAGS BODY.PEEK[])')
     if typ != 'OK' or not data or data[0] is None:
         sys.exit(f'cannot fetch message {uid}')
-    return email.message_from_bytes(data[0][1], policy=default_policy)
+    return email.message_from_bytes(data[0][1], policy=default_policy), _flags(data[0][0])
 
 
 def message_date(msg):
@@ -145,6 +161,11 @@ def cmd_list(config, args):
         criteria += ['SINCE', datetime.strptime(args.since, '%Y-%m-%d').strftime('%d-%b-%Y')]
     if args.unseen:
         criteria.append('UNSEEN')
+    if args.tag:
+        criteria += ['KEYWORD', TAGS[args.tag]]
+    if args.untagged:
+        for keyword in list(TAGS.values()) + ['Junk']:
+            criteria += ['NOT', 'KEYWORD', keyword]
     for key, value in [('FROM', args.sender), ('SUBJECT', args.subject), ('TEXT', args.text)]:
         if value:
             criteria += [key, _quote(value)]
@@ -165,21 +186,23 @@ def cmd_list(config, args):
             for uid in reversed(uids):
                 typ, data = conn.uid('FETCH', uid, '(FLAGS RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])')
                 headers = email.message_from_bytes(data[0][1], policy=default_policy)
-                flags = data[0][0].decode()
+                flags = _flags(data[0][0])
                 seen = ' ' if '\\Seen' in flags else '*'
+                tags = ','.join(tag_names(flags))
                 size = int(re.search(rb'RFC822\.SIZE (\d+)', data[0][0]).group(1))
                 date = message_date(headers)
-                print(f'{uid.decode():>6} {seen} {date:%Y-%m-%d} {size / 1e6:7.1f}MB  '
+                print(f'{uid.decode():>6} {seen} {date:%Y-%m-%d} {size / 1e6:7.1f}MB {tags:12} '
                       f'{_decode(headers["From"])[:40]:40}  {_decode(headers["Subject"])[:70]}')
 
 
 def cmd_show(config, args):
     with connect(config, args.folder or config.get('folder', 'INBOX')) as conn:
-        msg = fetch_message(conn, args.uid)
+        msg, flags = fetch_message(conn, args.uid)
     print(f'From:    {_decode(msg["From"])}')
     print(f'To:      {_decode(msg["To"])}')
     print(f'Date:    {msg["Date"]}')
     print(f'Subject: {_decode(msg["Subject"])}')
+    print(f'Tags:    {", ".join(tag_names(flags)) or "-"}')
     for part, filename in attachments(msg):
         size = len(part.get_payload(decode=True) or b'')
         print(f'Attachment: {filename} ({part.get_content_type()}, {size / 1e6:.1f}MB)')
@@ -230,6 +253,8 @@ def main():
     p.add_argument('--from', dest='sender', help='search sender')
     p.add_argument('--subject', help='search subject')
     p.add_argument('--text', help='search headers and body')
+    p.add_argument('--tag', choices=list(TAGS), help='only mails with this Thunderbird tag')
+    p.add_argument('--untagged', action='store_true', help='only mails without any of the tags (and not junk)')
     p.add_argument('--all-folders', action='store_true', help='search all folders (UIDs are per folder!)')
     p.add_argument('--limit', type=int, default=20, help='maximum number of mails per folder')
     p.set_defaults(func=cmd_list)
