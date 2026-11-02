@@ -239,7 +239,7 @@ class PredictionsFromArchiveMixin(object):
                 raise ValueError("Can't find file for {}".format(stimuli_stem))
             if len(candidates) > 1:
                 if not self.allow_duplicates:
-                    raise ValueError("Multiple candidates for {}: {}", stimuli_stem, candidates)
+                    raise ValueError("Multiple candidates for {}: {}".format(stimuli_stem, candidates))
 
                 print("Testing duplicates for {}".format(candidates))
 
