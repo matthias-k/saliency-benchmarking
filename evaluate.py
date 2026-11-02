@@ -8,6 +8,8 @@
 # E501: line too long
 
 from datetime import datetime
+import email
+import email.policy
 from glob import glob
 import importlib
 import json
@@ -373,7 +375,27 @@ def evaluate(accept_results_after, submissions_directory, dataset):
 @click.option('--accept-results-after', default='2000')
 @click.argument('submission')
 def print_results(accept_results_after, submission):
+    _print_submission_mail(submission)
     _print_results(accept_results_after, submission)
+
+
+def _print_submission_mail(submission):
+    """Print the mail that delivered the submission (mail.eml, see scripts/mail.py save-mail), to see what to reply to"""
+    mail_file = os.path.join(submission, 'mail.eml')
+    if not os.path.isfile(mail_file):
+        return
+    with open(mail_file, 'rb') as f:
+        msg = email.message_from_binary_file(f, policy=email.policy.default)
+    for header in ['From', 'To', 'Date', 'Subject', 'Message-ID']:
+        print('{}: {}'.format(header, ' '.join(str(msg.get(header, '')).split())))
+    body = msg.get_body(preferencelist=('plain', 'html'))
+    if body is not None:
+        print()
+        lines = body.get_content().splitlines()
+        print('\n'.join(line for line in lines if not line.startswith('>')).strip())  # without quoted history
+    print()
+    print('=' * 80)
+    print()
 
 
 def _print_results(accept_results_after, submission):
