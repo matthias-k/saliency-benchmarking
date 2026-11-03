@@ -82,7 +82,8 @@ flags or moves mails):
    * Do **not** use `process-submission` — it opens `vim`.
 2. Link the submission to its mail: `scripts/mail.py save-mail UID submissions/<dir>` (UID = the mail
    that delivered *these* predictions, e.g. the resubmission, not the original thread start).
-   Edit `config.yaml`: `submission.mail` (`"Name <address>"`), `submission.date` (date of that mail),
+   Edit `config.yaml`: `submission.mail` (`"Name <address>"`), `submission.date` (date of that mail,
+   quoted: `"YYYY-MM-DD"`, the schema rejects an unquoted YAML date),
    `submission.message_id` (printed by `save-mail`), leave `public: false`.
 3. Evaluate and print the results mail:
    `./eval-submission.sh submissions/<dir>` — wraps `eval-singularity.sh process-location` and tees
