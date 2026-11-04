@@ -96,6 +96,9 @@ flags or moves mails):
    (the user keeps an SSH master connection open; `ssh -O check galvani-lustre`). GPU jobs submitted
    from a compute node can fail at start with exit code 0:53 (seen on `2080-galvani` and `bethge`).
    After submitting, check that the job actually started (`sacct -j <jobid>`, a new log in `logs/`).
+   Runs longer than the 3-day limit (probabilistic CAT2000: SIM takes ~4 min per image): queue follow-up
+   jobs right away with `DEPENDENCY=afterany:<jobid> ./eval-sbatch.sh ...` (they resume from the npz;
+   check they are `PENDING (Dependency)`, two jobs on the same submission must never run in parallel).
    Caching: if `results/*.csv` exists, the evaluation is skipped; a `results/*.npz` without csv is
    resumed as a cache. So delete a partial npz if the submission/config changed since that run.
 4. Results mails: **one mail per model and dataset**, body = unchanged `print-results` output (never
