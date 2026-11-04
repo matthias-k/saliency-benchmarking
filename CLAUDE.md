@@ -155,6 +155,12 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
    (`render.py` needs `staticjinja`, which is not in the container) → review `git -C html diff` →
    `make push-website` (only with the user's approval).
 
+Dataset listing requests (third-party eye-tracking datasets for the datasets page): add a row to
+`html/templates/datasets.html` (newest entries go right after the "MIT data set" row; columns: name with
+link, citation, images, observers, tasks, durations, extra notes incl. eyetracker), using the dataset's
+Zenodo/project page and the paper (`curl -H 'Accept: text/x-bibliography' https://doi.org/<doi>`), then
+render and push as above.
+
 ## Future: r3
 
 The benchmark is planned to move to r3 (provenance: what ran when, what failed how). Earlier work:
@@ -166,3 +172,17 @@ The benchmark is planned to move to r3 (provenance: what ran when, what failed h
 * `evaluate.py leaderboard --dataset MIT300 [--not-only-public]`
 * `evaluate.py print-results submissions/<dir>` — re-print a results mail.
 * `evaluate.py evaluate [--dataset X]` — (re-)evaluate all submissions lacking results.
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown under `docs/issues/<feature>/` (untracked, private like `docs/ideas/`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) as `Status:` lines. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md` + `docs/adr/` at the repo root (created lazily). See `docs/agents/domain.md`.
