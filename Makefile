@@ -17,6 +17,9 @@ run-nginx:
 update-website-data:
 	python evaluate.py website-data
 
+vendor-assets:
+	scripts/vendor-assets.sh
+
 update-local-website:
 	python render.py
 

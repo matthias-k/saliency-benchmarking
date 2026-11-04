@@ -33,6 +33,7 @@ if __name__ == '__main__':
         outpath='./html',
         contexts=contexts,
 	filters=filters,
+        env_globals={'generated': datetime.now().strftime('%Y-%m-%d')},
         env_kwargs={
             'trim_blocks': True,
 	    'lstrip_blocks': True,
