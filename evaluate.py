@@ -577,7 +577,7 @@ def _setup_model(date, probabilistic, location, dataset, submissions_directory, 
         f.write("display:\n")
         f.write("  #name:\n")
         f.write("  #published:\n")
-        f.write("  evaluation_comment: maps from authors\n")
+        f.write("  evaluation_comment: {} from authors\n".format('predictions' if probabilistic else 'maps'))
         f.write("  #code:\n")
 
     return model_directory
