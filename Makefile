@@ -23,7 +23,13 @@ vendor-assets:
 update-local-website:
 	python render.py
 
-push-website:
-	cd html && git commit -asm "Updates" && git push
+# render.py needs staticjinja (not in the container); the checks need .venv-screenshots/ (playwright)
+RENDER_ENV ?= /mnt/lustre/work/bethge/mkuemmerer31/miniconda3/envs/saliency-benchmark/bin
+check-website:
+	PATH=$(RENDER_ENV):$$PATH $(MAKE) update-local-website
+	.venv-screenshots/bin/python scripts/check_website.py
 
-update-website: update-website-data update-local-website push-website
+push-website:
+	cd html && (git diff --quiet HEAD || git commit -asm "Updates") && git push
+
+update-website: update-website-data check-website push-website

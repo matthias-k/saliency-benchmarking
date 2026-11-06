@@ -154,9 +154,11 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
 
 1. In `config.yaml` set `public: true` and fill `display:` (`name`, `published`, `code` as markdown links).
 2. `./run_singularity_server.sh make update-website-data` (writes `html/data.json`) →
-   `PATH=/mnt/lustre/work/bethge/mkuemmerer31/miniconda3/envs/saliency-benchmark/bin:$PATH make update-local-website`
-   (`render.py` needs `staticjinja`, which is not in the container) → review `git -C html diff` →
-   `make push-website` (only with the user's approval).
+   `make check-website` (renders locally with the conda env, since `render.py` needs `staticjinja`,
+   which is not in the container; then `scripts/check_website.py`, see its docstring, compares every
+   leaderboard row and number with what is pushed and runs the browser checks). It fails on any
+   difference: show the user the reported differences, each must be deliberate → review
+   `git -C html diff` → `make push-website` (only with the user's approval).
 
 Dataset listing requests (third-party eye-tracking datasets for the datasets page): add a row to
 `html/templates/datasets.html` (newest entries go right after the "MIT data set" row; columns: name with

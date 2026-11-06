@@ -1,0 +1,339 @@
+#!/usr/bin/env python
+"""Check a local render of the benchmark website before it is pushed.
+
+Uses the local env `.venv-screenshots/` (playwright + chromium, see `scripts/screenshot.py`);
+`make check-website` renders the site first and then runs this script:
+
+    .venv-screenshots/bin/python scripts/check_website.py             # html/ against what is pushed
+
+Two checks on every rendered page of the website repo (default `html/`):
+
+* Tables: rows and cells of every table in the working tree against the same page in the pushed
+  state (the upstream branch the live site pulls; HEAD if there is none). Rows are identified by
+  their `<!-- submissions/<dir> -->` comment, else by their first cell; cells compare by text and link targets. Every difference is
+  printed as `page | table | row | column: old -> new` for review. Untracked pages fail too:
+  `make push-website` commits with `git commit -a`, which skips them.
+* Browser, at each width (default 390 and 1440 px): no horizontal page scroll, nothing under the
+  navbar (on load and after jumping to an in-page anchor), no request leaving the site's origin,
+  no JS or console errors.
+
+Exits non-zero if anything differs or fails; push only when every reported difference is deliberate.
+"""
+import re
+import subprocess
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+
+import click
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from screenshot import REPO, serve_directory  # noqa: E402  (also sets PLAYWRIGHT_BROWSERS_PATH)
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+WIDTHS = [390, 1440]
+
+
+class TableParser(HTMLParser):
+    """Collects the tables of a page as header cells plus rows of cell values."""
+
+    def __init__(self):
+        super().__init__()
+        self.tables = []
+        self.table = None
+        self.in_thead = False
+        self.row = None
+        self.cell = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'table':
+            self.table = {'id': attrs.get('id'), 'header': None, 'rows': []}
+            self.tables.append(self.table)
+        elif self.table is None:
+            return
+        elif tag == 'thead':
+            self.in_thead = True
+        elif tag == 'tr':
+            self.row = {'cells': [], 'comment': None, 'is_header': self.in_thead}
+        elif tag in ('td', 'th') and self.row is not None:
+            self.cell = {'text': [], 'hrefs': [], 'is_th': tag == 'th'}
+        elif tag == 'a' and self.cell is not None and attrs.get('href'):
+            self.cell['hrefs'].append(attrs['href'])
+
+    def handle_endtag(self, tag):
+        if self.table is None:
+            return
+        if tag == 'table':
+            self.table = None
+        elif tag == 'thead':
+            self.in_thead = False
+        elif tag in ('td', 'th') and self.cell is not None:
+            self.row['cells'].append(self.cell)
+            self.cell = None
+        elif tag == 'tr' and self.row is not None:
+            self.add_row(self.row)
+            self.row = None
+
+    def add_row(self, row):
+        is_header = row['is_header'] or (row['cells'] and all(cell['is_th'] for cell in row['cells']))
+        if is_header and self.table['header'] is None and not self.table['rows']:
+            self.table['header'] = [header_text(cell) for cell in row['cells']]
+        elif not row['is_header']:
+            self.table['rows'].append(row)
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell['text'].append(data)
+
+    def handle_comment(self, data):
+        if self.row is not None and data.strip().startswith('submissions/'):
+            self.row['comment'] = data.strip()
+
+
+def cell_text(cell):
+    return ' '.join(''.join(cell['text']).split())
+
+
+def header_text(cell):
+    """Header text without the help buttons ("?" / "[?]")."""
+    return re.sub(r'\s*\[?\?\]?$', '', cell_text(cell))
+
+
+def cell_value(cell):
+    return ' '.join([cell_text(cell)] + [f'<{href}>' for href in cell['hrefs']])
+
+
+def parse_tables(html):
+    """{table name: {row key: {column name: value}}} for every table of a page."""
+    parser = TableParser()
+    parser.feed(html)
+    tables = {}
+    for index, table in enumerate(parser.tables):
+        name = f'#{table["id"]}' if table['id'] else f'table {index + 1}'
+        rows = {}
+        for row_index, row in enumerate(table['rows']):
+            key = row['comment'] or (cell_text(row['cells'][0]) if row['cells'] else '') or f'row {row_index + 1}'
+            unique_key, count = key, 1
+            while unique_key in rows:
+                count += 1
+                unique_key = f'{key} ({count})'
+            columns = table['header'] or []
+            rows[unique_key] = {
+                (columns[i] if i < len(columns) and columns[i] else f'column {i + 1}'): cell_value(cell)
+                for i, cell in enumerate(row['cells'])
+            }
+        tables[name] = rows
+    return tables
+
+
+def ordered_union(first, second):
+    return list(first) + [item for item in second if item not in first]
+
+
+def table_differences(page, old_html, new_html):
+    """Differences between the tables of two versions of a page (None = page missing)."""
+    old_tables = parse_tables(old_html) if old_html is not None else {}
+    new_tables = parse_tables(new_html) if new_html is not None else {}
+    differences = []
+    for table in ordered_union(old_tables, new_tables):
+        old_rows = old_tables.get(table, {})
+        new_rows = new_tables.get(table, {})
+        for row in old_rows:
+            if row not in new_rows:
+                differences.append(f'{page} | {table} | {row}: row removed')
+        for row in new_rows:
+            if row not in old_rows:
+                differences.append(f'{page} | {table} | {row}: row added')
+        for row in [row for row in old_rows if row in new_rows]:
+            old_cells, new_cells = old_rows[row], new_rows[row]
+            for column in ordered_union(old_cells, new_cells):
+                old_value, new_value = old_cells.get(column), new_cells.get(column)
+                if old_value != new_value:
+                    differences.append(f'{page} | {table} | {row} | {column}: {old_value!r} -> {new_value!r}')
+    return differences
+
+
+# --- browser checks ------------------------------------------------------------------------------
+
+LAYOUT_CHECKS = """() => {
+  const problems = [];
+  const root = document.documentElement;
+  if (root.scrollWidth > root.clientWidth) {
+    problems.push(`horizontal page scroll (${root.scrollWidth} px content in ${root.clientWidth} px)`);
+  }
+  const nav = document.querySelector('.site-nav, nav.navbar');
+  if (!nav) return problems;
+
+  const describe = el => {
+    const id = el.id ? '#' + el.id : '';
+    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\\s+/).join('.') : '';
+    const text = (el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 40);
+    return `<${el.tagName.toLowerCase()}${id}${cls}> "${text}"`;
+  };
+  const visible = el => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width >= 2 && rect.height >= 2 && style.visibility !== 'hidden' && style.opacity !== '0';
+  };
+
+  window.scrollTo(0, 0);
+  const navBottom = nav.getBoundingClientRect().bottom;
+  for (const el of document.body.querySelectorAll('*')) {
+    if (nav.contains(el) || el.contains(nav) || !visible(el)) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.top < navBottom - 1 && rect.bottom > 0) {
+      problems.push(`under the navbar on load: ${describe(el)}`);
+      break;
+    }
+  }
+
+  const targets = new Set();
+  for (const link of document.querySelectorAll('a[href^="#"]')) {
+    const id = decodeURIComponent(link.getAttribute('href').slice(1));
+    const target = id && document.getElementById(id);
+    if (target && visible(target) && !nav.contains(target)) targets.add(target);
+  }
+  for (const target of targets) {
+    target.scrollIntoView();
+    const atBottom = window.scrollY + window.innerHeight >= root.scrollHeight - 1;
+    const top = target.getBoundingClientRect().top;
+    if (top < nav.getBoundingClientRect().bottom - 1 && !atBottom) {
+      problems.push(`under the navbar after jumping to #${target.id}: ${describe(target)}`);
+    }
+  }
+  window.scrollTo(0, 0);
+  return problems;
+}"""
+
+
+def is_same_origin(url, base_url):
+    return url == base_url or url.startswith(base_url + '/') or url.split(':', 1)[0] in ('data', 'blob', 'about')
+
+
+def check_page(browser, base_url, page_name, width):
+    """Problems of one page at one viewport width."""
+    problems = []
+    page = browser.new_page(viewport={'width': width, 'height': 900})
+
+    def block_external_requests(route):
+        url = route.request.url
+        if is_same_origin(url, base_url):
+            route.continue_()
+        else:
+            problems.append(f'request leaves the site: {url}')
+            route.abort()
+
+    def console(message):
+        location = message.location.get('url', '') if message.location else ''
+        if message.type == 'error':
+            problems.append(f'console error: {message.text}' + (f' ({location})' if location else ''))
+
+    page.route('**/*', block_external_requests)
+    page.on('pageerror', lambda error: problems.append(f'JS error: {error}'))
+    page.on('console', console)
+    response = page.goto(f'{base_url}/{page_name}', wait_until='networkidle')
+    if response is None or not response.ok:
+        problems.append(f'page not served: {response.status if response else "no response"}')
+    else:
+        problems.extend(page.evaluate(LAYOUT_CHECKS))
+    page.close()
+    return [f'{page_name} @ {width} px: {problem}' for problem in problems]
+
+
+def browser_problems(directory, pages, widths=WIDTHS):
+    server, base_url = serve_directory(directory)
+    problems = []
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            for width in widths:
+                for page_name in pages:
+                    problems.extend(check_page(browser, base_url, page_name, width))
+            browser.close()
+    finally:
+        server.shutdown()
+    return problems
+
+
+# --- command -------------------------------------------------------------------------------------
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+def is_page(path):
+    return path.endswith('.html') and not path.startswith('templates/')
+
+
+def live_ref(website_repo):
+    """The pushed state (upstream branch) the live site pulls; HEAD if there is no upstream."""
+    try:
+        git(website_repo, 'rev-parse', '--verify', '--quiet', '@{u}')
+        return '@{u}'
+    except subprocess.CalledProcessError:
+        return 'HEAD'
+
+
+def rendered_pages(website_repo):
+    """HTML pages of the website repo (committed or new), without the templates."""
+    files = git(website_repo, 'ls-files', '--cached', '--others', '--exclude-standard', '--', '*.html').split('\n')
+    return sorted({path for path in files if path and is_page(path)})
+
+
+def untracked_pages(website_repo):
+    """Rendered pages that `git commit -a` (make push-website) would not pick up."""
+    files = git(website_repo, 'ls-files', '--others', '--exclude-standard', '--', '*.html').split('\n')
+    return sorted(path for path in files if path and is_page(path))
+
+
+def live_pages(website_repo, ref):
+    return [path for path in git(website_repo, 'ls-tree', '-r', '--name-only', ref).split('\n') if is_page(path)]
+
+
+def live_version(website_repo, ref, page):
+    try:
+        return git(website_repo, 'show', f'{ref}:{page}')
+    except subprocess.CalledProcessError:
+        return None
+
+
+@click.command()
+@click.argument('website_repo', default=str(REPO / 'html'))
+@click.option('--widths', '-w', multiple=True, type=int, default=WIDTHS, show_default=True,
+              help='Viewport widths in px (repeatable).')
+@click.option('--browser/--no-browser', 'run_browser_checks', default=True, show_default=True,
+              help='Run the browser checks (off only for tests).')
+def main(website_repo, widths, run_browser_checks):
+    website_repo = Path(website_repo)
+    ref = live_ref(website_repo)
+    pages = sorted(set(rendered_pages(website_repo)) | set(live_pages(website_repo, ref)))
+
+    differences = []
+    for page in pages:
+        path = website_repo / page
+        working_tree_html = path.read_text() if path.exists() else None
+        differences.extend(table_differences(page, live_version(website_repo, ref, page), working_tree_html))
+    differences.extend(f'{page}: untracked, make push-website would not publish it (git -C {website_repo} add {page})'
+                       for page in untracked_pages(website_repo))
+    click.echo(f'Differences against {ref} of {website_repo} ({len(pages)} pages): {len(differences)}')
+    for difference in differences:
+        click.echo(f'  {difference}')
+
+    problems = []
+    if run_browser_checks:
+        existing_pages = [page for page in pages if (website_repo / page).exists()]
+        problems = browser_problems(website_repo, existing_pages, widths)
+        click.echo(f'Browser problems ({len(existing_pages)} pages at {", ".join(map(str, widths))} px): {len(problems)}')
+        for problem in problems:
+            click.echo(f'  {problem}')
+
+    if differences or problems:
+        click.echo('FAILED: push only if every difference above is deliberate and no browser problem is left.')
+        sys.exit(1)
+    click.echo('OK' if run_browser_checks else 'OK (browser checks skipped)')
+
+
+if __name__ == '__main__':
+    main()
