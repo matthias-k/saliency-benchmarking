@@ -2,7 +2,8 @@
 """Pack the test images of a benchmark dataset into a zip archive, for submitters to download.
 
 Only the stimuli are exported (the original image files, unchanged, named by their basename),
-never fixations. Run in the container, e.g.:
+never fixations, plus a README.txt with sources and citations at the top level of the archive
+(outside the image folder, so that it doesn't end up in prediction archives). Run in the container, e.g.:
 
     ./run_singularity_server.sh python scripts/export_test_stimuli.py COCO-Freeview COCO-Freeview_test_images.zip
 
@@ -22,6 +23,50 @@ from saliency_benchmarking import datasets  # noqa: E402
 
 # r3 job deepgaze-vs-scenewalk/datasets/DAEMONS v1.0.1, the one the r3 DAEMONS test centerbias depends on
 DAEMONS_LOCATION = '/mnt/lustre/work/bethge/mkuemmerer31/r3_repo/jobs/1ce25e32-4076-46be-8bca-bac1d029e6ac/output/DAEMONS'
+
+READMES = {
+    'COCO-Freeview': """\
+COCO-Freeview test images, MIT/Tuebingen Saliency Benchmark
+===========================================================
+
+The 1000 test images of COCO-Freeview, for computing predictions to submit to the
+MIT/Tuebingen Saliency Benchmark: https://saliency.tuebingen.ai/submission.html
+Only the images are included; the fixations on the test images are held out.
+Name your prediction files like the images.
+
+The images are part of the COCO-Search18 images
+(https://sites.google.com/view/cocosearch/coco-freeview), taken from MS COCO
+(https://cocodataset.org; images from Flickr, see the COCO terms of use:
+https://cocodataset.org/#termsofuse).
+
+If you use the images, please cite:
+
+- Chen, Y., Yang, Z., Chakraborty, S., Mondal, S., Ahn, S., Samaras, D., Hoai, M., &
+  Zelinsky, G. (2022). Characterizing Target-absent Human Attention. CVPR Workshops,
+  5027-5036. https://doi.org/10.1109/cvprw56347.2022.00551
+- Chen, Y., Yang, Z., Ahn, S., Samaras, D., Hoai, M., & Zelinsky, G. (2021).
+  COCO-Search18 fixation dataset for predicting goal-directed attention control.
+  Scientific Reports, 11. https://doi.org/10.1038/s41598-021-87715-9
+""",
+    'DAEMONS': """\
+DAEMONS test images, MIT/Tuebingen Saliency Benchmark
+=====================================================
+
+The 200 test images of DAEMONS, for computing predictions to submit to the
+MIT/Tuebingen Saliency Benchmark: https://saliency.tuebingen.ai/submission.html
+Only the images are included; the fixations on the test images are held out.
+Name your prediction files like the images.
+
+All DAEMONS images are Creative Commons images; the image collection with the
+per-image metadata (photographers, licenses) is at https://osf.io/cn5yp/
+
+If you use the images, please cite:
+
+- Schwetlick, L., Kuemmerer, M., Bethge, M., & Engbert, R. (2024). Potsdam data set of
+  eye movement on natural scenes (DAEMONS). Frontiers in Psychology, 15.
+  https://doi.org/10.3389/fpsyg.2024.1389609
+""",
+}
 
 
 def get_daemons_test_filenames(location):
@@ -55,6 +100,7 @@ def main():
     with zipfile.ZipFile(args.output, 'x', compression=zipfile.ZIP_STORED) as archive:
         for filename, name in zip(filenames, names):
             archive.write(filename, arcname=os.path.join(args.dataset, name))
+        archive.writestr('README.txt', READMES[args.dataset], compress_type=zipfile.ZIP_DEFLATED)
 
     print("wrote {} images to {} ({:.0f} MB)".format(len(names), args.output, os.path.getsize(args.output) / 1e6))
 
