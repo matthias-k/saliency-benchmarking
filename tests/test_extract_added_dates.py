@@ -21,6 +21,7 @@ OLD_LAYOUT = """
         <p><a href="http://www.saliencytoolbox.net/">IttiKoch</a></p>
       </td>
       <td><p>Itti, L., Koch, C., &amp; Niebur, E. (1998)</p></td>
+      <td></td><td>0.7500</td><td>0.6500</td><td>First tested 2019-09-05 Last tested 2019-09-05</td>
     </tr>
     <tr >
       <!-- submissions/initial/DeepGazeII -->
@@ -28,6 +29,7 @@ OLD_LAYOUT = """
         <p>DeepGaze II</p>
       </td>
       <td><p>Kümmerer et al.</p></td>
+      <td>0.9247</td><td>0.8733</td><td>0.7759</td><td>First tested 2019-09-11 Last tested 2019-09-11</td>
     </tr>
   </tbody>
 </table>
@@ -58,17 +60,17 @@ NEW_LAYOUT = """
 """
 
 
-def test_rows_of_the_old_layout_are_the_first_cell_text_with_optional_comment():
+def test_rows_of_the_old_layout_are_the_first_cell_text_the_numeric_cells_and_an_optional_comment():
     assert extraction.parse_rows(OLD_LAYOUT) == [
-        extraction.PageRow(comment=None, name='IttiKoch'),
-        extraction.PageRow(comment='submissions/initial/DeepGazeII', name='DeepGaze II'),
+        extraction.PageRow(comment=None, name='IttiKoch', scores=('0.7500', '0.6500')),
+        extraction.PageRow(comment='submissions/initial/DeepGazeII', name='DeepGaze II', scores=('0.9247', '0.8733', '0.7759')),
     ]
 
 
 def test_rows_of_the_new_layout_take_the_name_from_the_data_text_attribute():
     assert extraction.parse_rows(NEW_LAYOUT) == [
-        extraction.PageRow(comment='submissions/2020-09-24_3-DRSE-MIT300', name='DeepGaze IIE'),
-        extraction.PageRow(comment='submissions/SMILER/SUN_MIT', name='Sen Jia & Neil Bruce'),
+        extraction.PageRow(comment='submissions/2020-09-24_3-DRSE-MIT300', name='DeepGaze IIE', scores=('0.8800',)),
+        extraction.PageRow(comment='submissions/SMILER/SUN_MIT', name='Sen Jia & Neil Bruce', scores=('0.7000',)),
     ]
 
 
@@ -116,6 +118,17 @@ def test_proposed_ids_are_slugs_preferring_a_parenthesized_abbreviation():
     assert extraction.propose_id('Kümmerer & Bethge') == 'kummerer-bethge'
 
 
+def test_names_sharing_an_abbreviation_with_another_name_get_the_slug_of_the_whole_name():
+    ids = extraction.propose_ids(['Dynamic Visual Attention (DVA)', 'Deep Visual Attention (DVA)', 'Dynamic Visual Attention (DVA)',
+                                  'Saliency Attentive Model (SAM-ResNet)', 'UNISAL', 'UNISAL'])
+    assert ids == {
+        'Dynamic Visual Attention (DVA)': 'dynamic-visual-attention',
+        'Deep Visual Attention (DVA)': 'deep-visual-attention',
+        'Saliency Attentive Model (SAM-ResNet)': 'sam-resnet',
+        'UNISAL': 'unisal',
+    }
+
+
 # --- extraction on a fixture website repo -------------------------------------------------------
 
 
@@ -136,10 +149,26 @@ def commit(repo, date, files):
     return git(repo, 'rev-parse', '--short', 'HEAD').strip()
 
 
+# The metric cells per name. A renamed row keeps its scores up to a re-evaluated value (DeepGaze II E
+# became DeepGaze IIE); a row renamed and re-evaluated at once doesn't (Old Name became New Name).
+SCORES = {
+    'DeepGaze IIE': ('1.0715', '0.8829', '0.7942', '2.5265', '0.8242', '0.3474', '0.6994'),
+    'DeepGaze II E': ('1.0715', '0.8829', '0.7942', '2.5265', '0.8242', '0.3474', '0.6993'),
+    'Old Name': ('0.8000', '0.7000', '2.0000', '0.7000', '1.0000', '0.5000'),
+    'New Name': ('0.8100', '0.7100', '2.1000', '0.7100', '1.1000', '0.5100'),
+}
+DEFAULT_SCORES = ('0.5000',)
+NUMERIC_CELL = ' class="num"'
+
+
+def score_cells(name, attributes=''):
+    return ''.join(f'<td{attributes}>{score}</td>' for score in SCORES.get(name, DEFAULT_SCORES))
+
+
 def old_page(rows):
     """A results page in the 2019 layout: name in the first cell, optional submission comment."""
     body = ''.join(
-        f'<tr >\n{"<!-- " + comment + " -->" if comment else ""}\n<td>\n<p>{name}</p>\n</td><td>0.5</td></tr>\n'
+        f'<tr >\n{"<!-- " + comment + " -->" if comment else ""}\n<td>\n<p>{name}</p>\n</td>{score_cells(name)}</tr>\n'
         for comment, name in rows)
     return f'<html><body><table><thead><tr><td>Name</td><td>AUC</td></tr></thead><tbody>{body}</tbody></table></body></html>'
 
@@ -148,7 +177,7 @@ def new_page(rows):
     """A results page in the current layout: comment plus data-text on the model cell."""
     body = ''.join(
         f'<tr class="">\n<!-- {comment} -->\n<td class="model" data-text="{name}"><span class="name"><p>{name}</p></span>'
-        f'<div class="ref clamp"><p>a citation</p></div></td><td class="num">0.5</td></tr>\n'
+        f'<div class="ref clamp"><p>a citation</p></div></td>{score_cells(name, NUMERIC_CELL)}</tr>\n'
         for comment, name in rows)
     return f'<html><body><table id="leaderboard"><thead><tr><th>Model</th><th>AUC</th></tr></thead><tbody>{body}</tbody></table></body></html>'
 
@@ -171,15 +200,18 @@ MIT300_WITH_COMMENTS = [
     ('submissions/2021-11-10_fresh', 'Fresh'),
 ]
 MIT300_LIVE = MIT300_WITH_COMMENTS + [('submissions/2024-02-15_UNISAL_optimal_rescaling', 'UNISAL')]
-CAT2000_LIVE = [('submissions/SMILER_CAT2000/AIM_MIT', 'AIM')]
+CAT2000_LIVE = [('submissions/SMILER_CAT2000/AIM_MIT', 'AIM'),
+                ('submissions/SMILER_CAT2000/DVA', 'Dynamic Visual Attention (DVA)'),
+                ('submissions/SMILER_CAT2000/DVAP', 'Deep Visual Attention (DVA)')]
 
 
 @pytest.fixture(scope='module')
 def website_repo(tmp_path_factory):
     """Six commits replaying the shapes of the real history: a link before the page (MIT300), a page
     before its link (CAT2000), name-only rows, a row renamed to today's spelling before the comments
-    arrived (DeepGaze II E), the commit that introduced the comments (with one genuinely new row), a row
-    renamed in that commit, and a later submission that shares its name with an older row."""
+    arrived (DeepGaze II E, same scores), the commit that introduced the comments (with one genuinely
+    new row), a row renamed and re-evaluated in that commit (Old Name), a later submission that shares
+    its name with an older row (UNISAL), and two different models with the same abbreviation (DVA)."""
     repo = tmp_path_factory.mktemp('website')
     git(repo, 'init', '-q')
     commits = {}
@@ -216,13 +248,23 @@ def test_every_live_row_gets_its_first_commit_and_match_method(website_repo):
     assert located('submissions/initial/IttiKoch') == ('MIT300', 'IttiKoch', '2019-10-24', commits['mit300_launch'], 'launch')
     assert located('submissions/initial/DeepGazeII') == ('MIT300', 'DeepGaze II', '2019-10-24', commits['mit300_launch'], 'launch')
     assert located('submissions/initial/gold_standard') == ('MIT300', 'Gold Standard', '2019-10-24', commits['mit300_launch'], 'launch')
-    assert located('submissions/2020-09-24_3-DRSE-MIT300') == ('MIT300', 'DeepGaze IIE', '2021-03-30', commits['renamed'], 'name')
+    # renamed before the comments arrived: found by its scores under the old name
+    assert located('submissions/2020-09-24_3-DRSE-MIT300') == ('MIT300', 'DeepGaze IIE', '2020-10-14', commits['2020'], 'scores')
+    assert rows['submissions/2020-09-24_3-DRSE-MIT300'].note.startswith("found by its scores under the name 'DeepGaze II E'")
     assert located('submissions/2020-09-25_UNISAL') == ('MIT300', 'UNISAL', '2020-10-14', commits['2020'], 'name')
     # dated after the version before the comments arrived, so it cannot have been there under another name
     assert located('submissions/2021-11-10_fresh') == ('MIT300', 'Fresh', '2021-11-15', commits['comments'], 'comment')
     # the resubmission's directory is dated after the older UNISAL row, so its name cannot match it
     assert located('submissions/2024-02-15_UNISAL_optimal_rescaling') == ('MIT300', 'UNISAL', '2024-05-17', commits['live'], 'comment')
     assert located('submissions/SMILER_CAT2000/AIM_MIT') == ('CAT2000', 'AIM', '2024-05-17', commits['live'], 'launch')
+
+
+def test_rows_sharing_an_abbreviation_get_the_slug_of_their_whole_name(website_repo):
+    repo, commits = website_repo
+    rows = {row.directory: row for row in extraction.extract(repo).rows}
+    assert rows['submissions/SMILER_CAT2000/DVA'].model_id == 'dynamic-visual-attention'
+    assert rows['submissions/SMILER_CAT2000/DVAP'].model_id == 'deep-visual-attention'
+    assert rows['submissions/SMILER_CAT2000/AIM_MIT'].model_id == 'aim'
 
 
 def test_a_row_first_seen_when_the_comments_arrived_was_there_before_under_another_name(website_repo):

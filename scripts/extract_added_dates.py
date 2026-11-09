@@ -15,11 +15,13 @@ Rules (spec "Extraction"):
 * Later rows get the date of the first commit showing them: by their `<!-- submissions/<dir> -->`
   comment where the page has comments (since 2021-11-15, match `comment`), before that by a name
   cell that is exactly the displayed name (match `name`; DeepGaze II is neither DeepGaze IIE nor
-  "DeepGaze II E"). A row's directory date prefix is the earliest day it can have gone live, so a
-  later submission doesn't match the older row of the same name (when the name was on the page
-  before that day, the note says so: an earlier submission of the model that is not public now).
-  A row first seen when the comments arrived, although its directory date allows an earlier
-  presence, was on the page before under a name that is not today's: it goes to the list as
+  "DeepGaze II E") or by a row with the same metric values (match `scores`: a renamed row keeps
+  its scores, so "DeepGaze II E" is found for DeepGaze IIE; the note says under which name). A
+  row's directory date prefix is the earliest day it can have gone live, so a later submission
+  doesn't match the older row of the same name (when the name was on the page before that day,
+  the note says so: an earlier submission of the model that is not public now). A row first seen
+  when the comments arrived, although its directory date allows an earlier presence, was on the
+  page before under a name that is not today's and with other scores: it goes to the list as
   `unmatched`, with no date.
 * Name cells that vanished before the comments arrived (renamed or removed rows) are reported;
   a live row whose name is the same up to spacing, case and punctuation gets them in its note.
@@ -35,7 +37,7 @@ from collections import Counter
 from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Tuple
 from urllib.parse import urlparse
 
 import click
@@ -47,15 +49,22 @@ RESULTS_PAGE_BY_DATASET = {'MIT300': 'results.html', 'CAT2000': 'results_CAT2000
 
 class PageRow(NamedTuple):
     """One leaderboard row as rendered in some version of a results page."""
-    comment: Optional[str]  # `submissions/<dir>` from the row's HTML comment (rendered since 2021-11-15)
-    name: str               # the displayed model name, markdown and tags stripped
+    comment: Optional[str]    # `submissions/<dir>` from the row's HTML comment (rendered since 2021-11-15)
+    name: str                 # the displayed model name, markdown and tags stripped
+    scores: Tuple[str, ...]   # the metric values as printed, in column order (the cells after the name that are decimal numbers)
+
+
+SCORE_CELL = re.compile(r'-?\d+\.\d+')
 
 
 class RowParser(HTMLParser):
-    """Collects the body rows of every table on a page: the submission comment and the first cell's text.
+    """Collects the body rows of every table on a page: the submission comment, the first cell's text
+    and the numeric cells.
 
     The first cell holds the model name in every layout the results pages ever had; the current
     layout also carries the name in the cell's `data-text` attribute, which wins when present.
+    The metric values are the later cells that are decimal numbers (an empty IG cell, a citation
+    year and the tested dates are not).
     """
 
     def __init__(self):
@@ -63,33 +72,35 @@ class RowParser(HTMLParser):
         self.rows = []
         self.in_thead = False
         self.row = None
-        self.cell_text = None
+        self.cell = None
 
     def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
         if tag == 'thead':
             self.in_thead = True
         elif tag == 'tr' and not self.in_thead:
-            self.row = {'comment': None, 'name': None}
-        elif tag in ('td', 'th') and self.row is not None and self.row['name'] is None and self.cell_text is None:
-            self.cell_text = []
-            self.row['data_text'] = attrs.get('data-text')
+            self.row = {'comment': None, 'cells': []}
+        elif tag in ('td', 'th') and self.row is not None and self.cell is None:
+            self.cell = {'data_text': dict(attrs).get('data-text'), 'text': []}
 
     def handle_endtag(self, tag):
         if tag == 'thead':
             self.in_thead = False
-        elif tag in ('td', 'th') and self.cell_text is not None:
-            text = self.row.pop('data_text') or ''.join(self.cell_text)
-            self.row['name'] = ' '.join(text.split())
-            self.cell_text = None
+        elif tag in ('td', 'th') and self.cell is not None:
+            text = ''.join(self.cell['text'])
+            self.row['cells'].append((' '.join(text.split()), self.cell['data_text']))
+            self.cell = None
         elif tag == 'tr' and self.row is not None:
-            if self.row['name']:
-                self.rows.append(PageRow(self.row['comment'], self.row['name']))
+            if self.row['cells']:
+                (text, data_text), *others = self.row['cells']
+                name = ' '.join(data_text.split()) if data_text else text
+                if name:
+                    scores = tuple(text for text, _ in others if SCORE_CELL.fullmatch(text))
+                    self.rows.append(PageRow(self.row['comment'], name, scores))
             self.row = None
 
     def handle_data(self, data):
-        if self.cell_text is not None:
-            self.cell_text.append(data)
+        if self.cell is not None:
+            self.cell['text'].append(data)
 
     def handle_comment(self, data):
         if self.row is not None and data.strip().startswith('submissions/'):
@@ -144,13 +155,31 @@ def slugify(text):
     return re.sub(r'[^a-z0-9]+', '-', ascii_text.lower()).strip('-')
 
 
+def abbreviation(name):
+    """The trailing parenthesized abbreviation of a displayed name, "(SAM-ResNet)" or "(eDN)": one
+    word with a capital letter. None for "(leave-one-subject-out)" and names without parentheses."""
+    match = re.search(r'\(([^()\s]+)\)\s*$', name)
+    if match and re.search('[A-Z]', match.group(1)):
+        return match.group(1)
+    return None
+
+
 def propose_id(name):
-    """A proposed `model.id` for a displayed name: the slug of a trailing parenthesized abbreviation
-    such as "(SAM-ResNet)" or "(eDN)" (one word with a capital letter), else the slug of the whole name."""
-    abbreviation = re.search(r'\(([^()\s]+)\)\s*$', name)
-    if abbreviation and re.search('[A-Z]', abbreviation.group(1)):
-        return slugify(abbreviation.group(1))
-    return slugify(name)
+    """A proposed `model.id` for a displayed name: the slug of its abbreviation, else of the whole name."""
+    return slugify(abbreviation(name) or name)
+
+
+def propose_ids(names):
+    """{name: proposed id} for the displayed names of all datasets, by `propose_id`, except that a
+    name whose abbreviation another name shares ("Dynamic Visual Attention (DVA)" and "Deep Visual
+    Attention (DVA)" are different models) gets the slug of its name without the abbreviation.
+    Computed over every dataset at once so that a name keeps one id across datasets."""
+    ids = {name: propose_id(name) for name in names}
+    names_by_id = {}
+    for name, model_id in ids.items():
+        names_by_id.setdefault(model_id, set()).add(name)
+    return {name: slugify(name.rsplit('(', 1)[0]) if abbreviation(name) and len(names_by_id[model_id]) > 1 else model_id
+            for name, model_id in ids.items()}
 
 
 # --- the website repo's history -----------------------------------------------------------------
@@ -159,6 +188,16 @@ class Commit(NamedTuple):
     short_hash: str  # as in the review CSV
     date: str        # author date, YYYY-MM-DD
     full_hash: str
+
+
+# Identical metric values that make a row of an old page version the same model as a live row: a
+# re-evaluation changes single values (DeepGaze IIE's sAUC went from 0.6993 to 0.6994), four equal
+# four-decimal values don't happen by chance.
+MATCHING_SCORES = 4
+
+
+def same_scores(scores, other_scores):
+    return len(set(scores) & set(other_scores)) >= MATCHING_SCORES
 
 
 class PageVersion(NamedTuple):
@@ -170,11 +209,14 @@ class PageVersion(NamedTuple):
     def has_comments(self):
         return any(row.comment for row in self.rows)
 
-    def shows_comment(self, comment):
-        return any(row.comment == comment for row in self.rows)
+    def row_with_comment(self, comment):
+        return next((row for row in self.rows if row.comment == comment), None)
 
-    def shows_name(self, name):
-        return any(same_name(name, row.name) for row in self.rows)
+    def row_with_name(self, name):
+        return next((row for row in self.rows if same_name(name, row.name)), None)
+
+    def row_with_scores(self, scores):
+        return next((row for row in self.rows if same_scores(scores, row.scores)), None)
 
 
 def is_page(path):
@@ -241,8 +283,14 @@ def page_versions(website, page, launch_commit):
 class Location(NamedTuple):
     added_to_leaderboard: str  # proposed Added date ('' when unmatched)
     commit: str                # short hash of the commit that date comes from
-    match: str                 # launch | comment | name | unmatched
+    match: str                 # launch | comment | name | scores | unmatched
     note: str
+
+
+class Sighting(NamedTuple):
+    """How one version of the page shows a live row."""
+    method: str        # comment | name | scores
+    page_row: PageRow  # the row of that version
 
 
 class VanishedName(NamedTuple):
@@ -265,18 +313,27 @@ def could_be_on_page(row, version):
     return not earliest or version.commit.date >= earliest
 
 
-def shows(row, version):
-    """Whether a version of the page shows the live row: by its comment where the page had comments,
-    else by a name cell with exactly its name, within the directory date's bound."""
+def sighting(row, version):
+    """How a version of the page shows the live row, or None: by its comment where the page had
+    comments, else, within the directory date's bound, by a name cell with exactly its name or by a
+    row with its scores."""
     if version.has_comments:
-        return version.shows_comment(row.comment)
-    return could_be_on_page(row, version) and version.shows_name(row.name)
+        page_row = version.row_with_comment(row.comment)
+        return Sighting('comment', page_row) if page_row is not None else None
+    if not could_be_on_page(row, version):
+        return None
+    page_row = version.row_with_name(row.name)
+    if page_row is not None:
+        return Sighting('name', page_row)
+    page_row = version.row_with_scores(row.scores)
+    return Sighting('scores', page_row) if page_row is not None else None
 
 
 def first_appearance(row, versions):
-    """The first version since the launch that shows the row: launch, comment, name or unmatched."""
+    """The first version since the launch that shows the row: launch, comment, name, scores or unmatched."""
     for index, version in enumerate(versions):
-        if not shows(row, version):
+        seen = sighting(row, version)
+        if seen is None:
             continue
         if index == 0:
             return Location(version.commit.date, version.commit.short_hash, 'launch', '')
@@ -284,8 +341,9 @@ def first_appearance(row, versions):
         if version.has_comments and not previous.has_comments and could_be_on_page(row, previous):
             return Location('', '', 'unmatched',
                             f'on the page when the submission comments arrived ({version.commit.date}, {version.commit.short_hash}) '
-                            f'under a name that is not {row.name!r}; not found by name in any earlier version')
-        return Location(version.commit.date, version.commit.short_hash, 'comment' if version.has_comments else 'name', '')
+                            f'under a name that is not {row.name!r} and with other scores; not found by name or scores in any earlier version')
+        note = f'found by its scores under the name {seen.page_row.name!r}' if seen.method == 'scores' else ''
+        return Location(version.commit.date, version.commit.short_hash, seen.method, note)
     return Location('', '', 'unmatched', 'not found in any version of the page since its launch')
 
 
@@ -293,7 +351,7 @@ def earlier_sighting(row, versions):
     """The first version before the row's directory date whose name cells show its name: the model
     was on the page before this submission existed, through an earlier submission that is not public now."""
     return next((version for version in versions
-                 if not could_be_on_page(row, version) and not version.has_comments and version.shows_name(row.name)), None)
+                 if not could_be_on_page(row, version) and not version.has_comments and version.row_with_name(row.name) is not None), None)
 
 
 def vanished_names(versions):
@@ -393,7 +451,7 @@ def extract(website_repo, ref=None):
     per dataset (pages missing at `ref` are skipped)."""
     website = Website(website_repo, ref or live_ref(website_repo))
     live_pages = website.pages(website.ref)
-    launches, rows, vanished = {}, [], {}
+    launches, located, vanished = {}, [], {}
     for dataset, page in RESULTS_PAGE_BY_DATASET.items():
         if page not in live_pages:
             continue
@@ -406,10 +464,12 @@ def extract(website_repo, ref=None):
         for row in versions[-1].rows:
             if not row.comment:
                 raise click.ClickException(f'{page}: the live row {row.name!r} has no submission comment')
-            location = locate(row, versions, vanished[dataset])
-            rows.append(ReviewRow(dataset=dataset, directory=row.comment, display_name=row.name,
-                                  added_to_leaderboard=location.added_to_leaderboard, commit=location.commit,
-                                  match=location.match, model_id=propose_id(row.name), collision='', note=location.note))
+            located.append((dataset, row, locate(row, versions, vanished[dataset])))
+    ids = propose_ids([row.name for _, row, _ in located])
+    rows = [ReviewRow(dataset=dataset, directory=row.comment, display_name=row.name,
+                      added_to_leaderboard=location.added_to_leaderboard, commit=location.commit,
+                      match=location.match, model_id=ids[row.name], collision='', note=location.note)
+            for dataset, row, location in located]
     return Extraction(launches, flag_collisions(rows), vanished)
 
 
@@ -440,7 +500,7 @@ def main(website_repo, ref, output):
     click.echo('Rows per match method:')
     for dataset in extraction.launches:
         counts = Counter(row.match for row in extraction.rows if row.dataset == dataset)
-        click.echo(f'  {dataset}: ' + ', '.join(f'{method}: {counts[method]}' for method in ('launch', 'name', 'comment', 'unmatched')))
+        click.echo(f'  {dataset}: ' + ', '.join(f'{method}: {counts[method]}' for method in ('launch', 'name', 'scores', 'comment', 'unmatched')))
     for title, selected in [('Unmatched rows', [row for row in extraction.rows if row.match == 'unmatched']),
                             ('Collisions', [row for row in extraction.rows if row.collision])]:
         click.echo(f'{title}: {len(selected)}')
