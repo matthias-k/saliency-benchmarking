@@ -25,6 +25,9 @@ Rules (spec "Extraction"):
   `unmatched`, with no date.
 * Name cells that vanished before the comments arrived (renamed or removed rows) are reported;
   a live row whose name is the same up to spacing, case and punctuation gets them in its note.
+* A live row whose model went live through an earlier submission that is not public today
+  (`EARLIER_VERSIONS`) gets that version listed after it, with the version's own date by the same
+  rules; the two share the id and are not flagged against each other.
 * The proposed `model.id` is the slug of the displayed name, or of its trailing parenthesized
   abbreviation ("Saliency Attentive Model (SAM-ResNet)" -> `sam-resnet`); the same name on several
   datasets gives the same id. Collisions to decide by hand are flagged, see `flag_collisions`.
@@ -409,12 +412,13 @@ NAMES_SHARED_BY_DIFFERENT_MODELS = {'Ani'}
 def flag_collisions(rows):
     """Fills the collision column: the same proposed id twice on one dataset, an id that extends
     another id of the same dataset by a suffix (Emotiva and Emotiva V2, TranSalNet and
-    TranSalNet_Dense), and the names known to hide different models on several datasets."""
+    TranSalNet_Dense), and the names known to hide different models on several datasets. Declared
+    versions of one row (`EARLIER_VERSIONS`) share their id by design and are not flagged."""
     flagged = []
     for row in rows:
         flags = []
         for other in rows:
-            if other is row or other.dataset != row.dataset:
+            if other is row or other.dataset != row.dataset or are_versions(row.directory, other.directory):
                 continue
             if other.model_id == row.model_id:
                 flags.append(f'same id as {other.directory}')
@@ -428,6 +432,22 @@ def flag_collisions(rows):
                 flags.append(f'the name is on several datasets ({", ".join(sorted(datasets))}) for probably different models')
         flagged.append(row._replace(collision='; '.join(flags)))
     return flagged
+
+
+# Earlier versions of live rows, not public today: {live row's directory: earlier directory}. The
+# model was on the page through the earlier submission until the later one replaced the row's
+# numbers (UNISAL on MIT300: the non-probabilistic maps from 2020-08-17, the probabilistic ones from
+# 2020-10-14). The earlier version is listed with its own Added date, derived like every row's;
+# `public: true` goes on it together with the one-row-per-id rule (versions of one id).
+EARLIER_VERSIONS = {'submissions/2020-09-25_UNISAL': 'submissions/2019-11-07_UNISAL'}
+
+
+def are_versions(directory, other_directory):
+    return EARLIER_VERSIONS.get(directory) == other_directory or EARLIER_VERSIONS.get(other_directory) == directory
+
+
+def with_remark(location, remark):
+    return location._replace(note='; '.join(filter(None, [location.note, remark])))
 
 
 class Extraction(NamedTuple):
@@ -447,8 +467,8 @@ def live_ref(website_repo):
 
 
 def extract(website_repo, ref=None):
-    """Launch per dataset, one review row per public row of the live render and the vanished names
-    per dataset (pages missing at `ref` are skipped)."""
+    """Launch per dataset, one review row per public row of the live render (plus its declared
+    earlier version) and the vanished names per dataset (pages missing at `ref` are skipped)."""
     website = Website(website_repo, ref or live_ref(website_repo))
     live_pages = website.pages(website.ref)
     launches, located, vanished = {}, [], {}
@@ -464,7 +484,21 @@ def extract(website_repo, ref=None):
         for row in versions[-1].rows:
             if not row.comment:
                 raise click.ClickException(f'{page}: the live row {row.name!r} has no submission comment')
-            located.append((dataset, row, locate(row, versions, vanished[dataset])))
+            location = locate(row, versions, vanished[dataset])
+            earlier_directory = EARLIER_VERSIONS.get(row.comment)
+            if not earlier_directory:
+                located.append((dataset, row, location))
+                continue
+            earlier_row = PageRow(earlier_directory, row.name, ())
+            earlier_location = locate(earlier_row, versions, vanished[dataset])
+            located.append((dataset, row, with_remark(location, f'its earlier version {earlier_directory} is listed below '
+                                                                f'(Added {earlier_location.added_to_leaderboard})')))
+            located.append((dataset, earlier_row, with_remark(earlier_location, f'earlier version of {row.comment}, not public today: '
+                                                                                'set public: true together with the one-row-per-id rule')))
+    live_directories = {row.comment for _, row, _ in located}
+    unknown = sorted(set(EARLIER_VERSIONS) - live_directories)
+    if unknown:
+        raise click.ClickException(f'EARLIER_VERSIONS names rows that are not on the live pages: {", ".join(unknown)}')
     ids = propose_ids([row.name for _, row, _ in located])
     rows = [ReviewRow(dataset=dataset, directory=row.comment, display_name=row.name,
                       added_to_leaderboard=location.added_to_leaderboard, commit=location.commit,

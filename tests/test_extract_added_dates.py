@@ -187,6 +187,7 @@ def index_page(links):
 
 
 MIT300_AT_LAUNCH = [(None, 'IttiKoch'), (None, 'DeepGaze II'), (None, 'Gold Standard (leave-one-subject-out)'), (None, 'Gold Standard')]
+MIT300_FIRST_UNISAL = MIT300_AT_LAUNCH + [(None, 'UNISAL')]
 MIT300_2020 = MIT300_AT_LAUNCH + [(None, 'DeepGaze II E'), (None, 'Old Name'), (None, 'UNISAL')]
 MIT300_2021 = MIT300_AT_LAUNCH + [(None, 'DeepGaze IIE'), (None, 'Old Name'), (None, 'UNISAL')]
 MIT300_WITH_COMMENTS = [
@@ -207,16 +208,19 @@ CAT2000_LIVE = [('submissions/SMILER_CAT2000/AIM_MIT', 'AIM'),
 
 @pytest.fixture(scope='module')
 def website_repo(tmp_path_factory):
-    """Six commits replaying the shapes of the real history: a link before the page (MIT300), a page
-    before its link (CAT2000), name-only rows, a row renamed to today's spelling before the comments
-    arrived (DeepGaze II E, same scores), the commit that introduced the comments (with one genuinely
-    new row), a row renamed and re-evaluated in that commit (Old Name), a later submission that shares
-    its name with an older row (UNISAL), and two different models with the same abbreviation (DVA)."""
+    """Seven commits replaying the shapes of the real history: a link before the page (MIT300), a page
+    before its link (CAT2000), name-only rows, a row that went live through a submission that is not
+    public today and whose numbers a later submission replaced (UNISAL, `EARLIER_VERSIONS`), a row
+    renamed to today's spelling before the comments arrived (DeepGaze II E, same scores), the commit
+    that introduced the comments (with one genuinely new row), a row renamed and re-evaluated in that
+    commit (Old Name), a later submission that shares its name with an older row (UNISAL), and two
+    different models with the same abbreviation (DVA)."""
     repo = tmp_path_factory.mktemp('website')
     git(repo, 'init', '-q')
     commits = {}
     commits['link'] = commit(repo, '2019-10-17', {'index.html': index_page(['https://saliency.mit.edu/results.html'])})
     commits['mit300_launch'] = commit(repo, '2019-10-24', {'results.html': old_page(MIT300_AT_LAUNCH)})
+    commits['first_unisal'] = commit(repo, '2020-08-17', {'results.html': old_page(MIT300_FIRST_UNISAL)})
     commits['2020'] = commit(repo, '2020-10-14', {'results.html': old_page(MIT300_2020),
                                                   'results_CAT2000.html': old_page([(None, 'AIM')])})
     commits['renamed'] = commit(repo, '2021-03-30', {'results.html': old_page(MIT300_2021)})
@@ -239,7 +243,7 @@ def test_launch_is_the_first_commit_with_both_the_page_and_a_link_to_it(website_
 def test_every_live_row_gets_its_first_commit_and_match_method(website_repo):
     repo, commits = website_repo
     rows = {row.directory: row for row in extraction.extract(repo).rows}
-    assert len(rows) == len(MIT300_LIVE) + len(CAT2000_LIVE)
+    assert len(rows) == len(MIT300_LIVE) + 1 + len(CAT2000_LIVE)  # plus the earlier UNISAL version
 
     def located(directory):
         row = rows[directory]
@@ -251,7 +255,9 @@ def test_every_live_row_gets_its_first_commit_and_match_method(website_repo):
     # renamed before the comments arrived: found by its scores under the old name
     assert located('submissions/2020-09-24_3-DRSE-MIT300') == ('MIT300', 'DeepGaze IIE', '2020-10-14', commits['2020'], 'scores')
     assert rows['submissions/2020-09-24_3-DRSE-MIT300'].note.startswith("found by its scores under the name 'DeepGaze II E'")
+    # the directory date excludes the earlier UNISAL row; the earlier version is listed with its own date
     assert located('submissions/2020-09-25_UNISAL') == ('MIT300', 'UNISAL', '2020-10-14', commits['2020'], 'name')
+    assert located('submissions/2019-11-07_UNISAL') == ('MIT300', 'UNISAL', '2020-08-17', commits['first_unisal'], 'name')
     # dated after the version before the comments arrived, so it cannot have been there under another name
     assert located('submissions/2021-11-10_fresh') == ('MIT300', 'Fresh', '2021-11-15', commits['comments'], 'comment')
     # the resubmission's directory is dated after the older UNISAL row, so its name cannot match it
@@ -289,8 +295,23 @@ def test_a_name_already_on_the_page_before_the_directory_date_is_noted(website_r
     repo, commits = website_repo
     rows = {row.directory: row for row in extraction.extract(repo).rows}
     later_submission = rows['submissions/2024-02-15_UNISAL_optimal_rescaling']
-    assert '2020-10-14' in later_submission.note and commits['2020'] in later_submission.note and '2024-02-15' in later_submission.note
-    assert rows['submissions/2020-09-25_UNISAL'].note == ''
+    assert '2020-08-17' in later_submission.note and commits['first_unisal'] in later_submission.note and '2024-02-15' in later_submission.note
+    assert rows['submissions/initial/IttiKoch'].note == ''
+
+
+def test_the_earlier_version_of_a_row_is_listed_after_it_and_not_flagged_against_it(website_repo):
+    repo, commits = website_repo
+    rows = extraction.extract(repo).rows
+    directories = [row.directory for row in rows]
+    assert directories.index('submissions/2019-11-07_UNISAL') == directories.index('submissions/2020-09-25_UNISAL') + 1
+    by_directory = {row.directory: row for row in rows}
+    later, earlier = by_directory['submissions/2020-09-25_UNISAL'], by_directory['submissions/2019-11-07_UNISAL']
+    assert earlier.model_id == later.model_id == 'unisal'
+    assert 'earlier version of submissions/2020-09-25_UNISAL' in earlier.note and 'public' in earlier.note
+    assert 'submissions/2019-11-07_UNISAL' in later.note and '2020-08-17' in later.note
+    assert 'submissions/2020-09-25_UNISAL' not in earlier.collision and 'submissions/2019-11-07_UNISAL' not in later.collision
+    # the 2024 submission of the same name is still a collision for both
+    assert 'submissions/2024-02-15_UNISAL_optimal_rescaling' in earlier.collision
 
 
 # --- collision flags ----------------------------------------------------------------------------
@@ -344,7 +365,7 @@ def test_command_writes_the_review_csv_and_reports_launches_and_counts(website_r
     with open(output, newline='') as csv_file:
         lines = list(csv.DictReader(csv_file))
     assert list(lines[0]) == ['dataset', 'directory', 'display_name', 'added_to_leaderboard', 'commit', 'match', 'model_id', 'collision', 'note']
-    assert len(lines) == len(MIT300_LIVE) + len(CAT2000_LIVE)
+    assert len(lines) == len(MIT300_LIVE) + 1 + len(CAT2000_LIVE)
     by_directory = {line['directory']: line for line in lines}
     assert by_directory['submissions/initial/IttiKoch']['added_to_leaderboard'] == '2019-10-24'
     assert by_directory['submissions/initial/IttiKoch']['model_id'] == 'ittikoch'
