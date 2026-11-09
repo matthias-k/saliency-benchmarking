@@ -1,0 +1,317 @@
+"""Tests for scripts/extract_added_dates.py; run with `.venv-screenshots/bin/python -m pytest tests`."""
+import csv
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
+
+import extract_added_dates as extraction  # noqa: E402
+
+OLD_LAYOUT = """
+<table>
+  <thead><tr><td width="150">Name</td><td>Published</td></tr></thead>
+  <tbody>
+    <tr >
+      <td>
+        <p><a href="http://www.saliencytoolbox.net/">IttiKoch</a></p>
+      </td>
+      <td><p>Itti, L., Koch, C., &amp; Niebur, E. (1998)</p></td>
+    </tr>
+    <tr >
+      <!-- submissions/initial/DeepGazeII -->
+      <td>
+        <p>DeepGaze II</p>
+      </td>
+      <td><p>Kümmerer et al.</p></td>
+    </tr>
+  </tbody>
+</table>
+"""
+
+NEW_LAYOUT = """
+<table id="leaderboard">
+  <thead><tr><th scope="col">Model</th><th scope="col">AUC</th></tr></thead>
+  <tbody>
+    <tr class="probabilistic">
+      <!-- submissions/2020-09-24_3-DRSE-MIT300 -->
+      <td class="model" data-text="DeepGaze IIE">
+        <span class="name"><p>DeepGaze IIE</p></span>
+        <span class="badge badge-prob">probabilistic</span>
+        <div class="ref clamp"><p>Linardos et al.</p></div>
+      </td>
+      <td class="num">0.8800</td>
+    </tr>
+    <tr class="">
+      <!-- submissions/SMILER/SUN_MIT -->
+      <td class="model" data-text="Sen Jia &amp; Neil Bruce">
+        <span class="name"><p>Sen Jia &amp; Neil Bruce</p></span>
+      </td>
+      <td class="num">0.7000</td>
+    </tr>
+  </tbody>
+</table>
+"""
+
+
+def test_rows_of_the_old_layout_are_the_first_cell_text_with_optional_comment():
+    assert extraction.parse_rows(OLD_LAYOUT) == [
+        extraction.PageRow(comment=None, name='IttiKoch'),
+        extraction.PageRow(comment='submissions/initial/DeepGazeII', name='DeepGaze II'),
+    ]
+
+
+def test_rows_of_the_new_layout_take_the_name_from_the_data_text_attribute():
+    assert extraction.parse_rows(NEW_LAYOUT) == [
+        extraction.PageRow(comment='submissions/2020-09-24_3-DRSE-MIT300', name='DeepGaze IIE'),
+        extraction.PageRow(comment='submissions/SMILER/SUN_MIT', name='Sen Jia & Neil Bruce'),
+    ]
+
+
+INDEX_2019 = '<a class="nav-link" href="https://saliency.mit.edu/results.html">results</a>'
+INDEX_2021 = '<a class="dropdown-item" href="results_CAT2000.html">CAT2000</a>'
+INDEX_2026 = '<a href="/results_COCO-Freeview.html#sec-leaderboard">COCO-Freeview</a>'
+INDEX_COMMENTED_OUT = '<!--<a href="results_CAT2000.html">CAT2000</a>--> <p>soon: results_CAT2000.html</p>'
+
+
+def test_links_to_accepts_absolute_root_relative_and_relative_hrefs():
+    assert extraction.links_to(INDEX_2019, 'results.html')
+    assert extraction.links_to(INDEX_2021, 'results_CAT2000.html')
+    assert extraction.links_to(INDEX_2026, 'results_COCO-Freeview.html')
+
+
+def test_links_to_ignores_other_pages_commented_out_links_and_plain_mentions():
+    assert not extraction.links_to(INDEX_2019, 'results_mit300_before_2019-11.html')
+    assert not extraction.links_to('<a href="https://saliency.mit.edu/results_mit300">old</a>', 'results_mit300.html')
+    assert not extraction.links_to(INDEX_COMMENTED_OUT, 'results_CAT2000.html')
+
+
+def test_a_name_cell_shows_a_row_only_when_the_whole_cell_is_the_name():
+    assert extraction.same_name('DeepGaze II', 'DeepGaze II')
+    assert extraction.same_name('Saliency Attentive Model (SAM-ResNet)', ' Saliency Attentive  Model (SAM-ResNet)\n')
+    assert not extraction.same_name('DeepGaze II', 'DeepGaze IIE')
+    assert not extraction.same_name('DeepGaze II', 'DeepGaze II E')
+    assert not extraction.same_name('SALICON', 'OpenSALICON')
+    assert not extraction.same_name('Gold Standard', 'Gold Standard (leave-one-subject-out)')
+    assert not extraction.same_name('MFA', 'MFA v2')
+
+
+def test_compact_names_ignore_spacing_case_and_punctuation():
+    assert extraction.compact('DeepGaze II E') == extraction.compact('DeepGaze IIE') == 'deepgazeiie'
+    assert extraction.compact('DGII') != extraction.compact('DeepGaze II')
+
+
+def test_proposed_ids_are_slugs_preferring_a_parenthesized_abbreviation():
+    assert extraction.propose_id('DeepGaze IIE') == 'deepgaze-iie'
+    assert extraction.propose_id('Saliency Attentive Model (SAM-ResNet)') == 'sam-resnet'
+    assert extraction.propose_id('Ensembles of Deep Networks (eDN)') == 'edn'
+    assert extraction.propose_id('Gold Standard (leave-one-subject-out)') == 'gold-standard-leave-one-subject-out'
+    assert extraction.propose_id('CASNet II (Context Adaptive Saliency Network)') == 'casnet-ii-context-adaptive-saliency-network'
+    assert extraction.propose_id('NeuMa v1.2') == 'neuma-v1-2'
+    assert extraction.propose_id('TranSalNet_Dense') == 'transalnet-dense'
+    assert extraction.propose_id('Kümmerer & Bethge') == 'kummerer-bethge'
+
+
+# --- extraction on a fixture website repo -------------------------------------------------------
+
+
+def git(repo, *args, env=None):
+    return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout
+
+
+def commit(repo, date, files):
+    """Writes the files and commits them with the given author and committer date."""
+    for name, content in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(content)
+    env = dict(os.environ, GIT_AUTHOR_DATE=f'{date}T12:00:00+0100', GIT_COMMITTER_DATE=f'{date}T12:00:00+0100',
+               GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.org',
+               GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.org')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', f'Updates {date}', env=env)
+    return git(repo, 'rev-parse', '--short', 'HEAD').strip()
+
+
+def old_page(rows):
+    """A results page in the 2019 layout: name in the first cell, optional submission comment."""
+    body = ''.join(
+        f'<tr >\n{"<!-- " + comment + " -->" if comment else ""}\n<td>\n<p>{name}</p>\n</td><td>0.5</td></tr>\n'
+        for comment, name in rows)
+    return f'<html><body><table><thead><tr><td>Name</td><td>AUC</td></tr></thead><tbody>{body}</tbody></table></body></html>'
+
+
+def new_page(rows):
+    """A results page in the current layout: comment plus data-text on the model cell."""
+    body = ''.join(
+        f'<tr class="">\n<!-- {comment} -->\n<td class="model" data-text="{name}"><span class="name"><p>{name}</p></span>'
+        f'<div class="ref clamp"><p>a citation</p></div></td><td class="num">0.5</td></tr>\n'
+        for comment, name in rows)
+    return f'<html><body><table id="leaderboard"><thead><tr><th>Model</th><th>AUC</th></tr></thead><tbody>{body}</tbody></table></body></html>'
+
+
+def index_page(links):
+    return '<html><body>' + ''.join(f'<a href="{href}">{href}</a>' for href in links) + '</body></html>'
+
+
+MIT300_AT_LAUNCH = [(None, 'IttiKoch'), (None, 'DeepGaze II'), (None, 'Gold Standard (leave-one-subject-out)'), (None, 'Gold Standard')]
+MIT300_2020 = MIT300_AT_LAUNCH + [(None, 'DeepGaze II E'), (None, 'Old Name'), (None, 'UNISAL')]
+MIT300_2021 = MIT300_AT_LAUNCH + [(None, 'DeepGaze IIE'), (None, 'Old Name'), (None, 'UNISAL')]
+MIT300_WITH_COMMENTS = [
+    ('submissions/initial/IttiKoch', 'IttiKoch'),
+    ('submissions/initial/DeepGazeII', 'DeepGaze II'),
+    ('submissions/initial/gold_crossvalidated', 'Gold Standard (leave-one-subject-out)'),
+    ('submissions/initial/gold_standard', 'Gold Standard'),
+    ('submissions/2020-09-24_3-DRSE-MIT300', 'DeepGaze IIE'),
+    ('submissions/2020-01-01_renamed', 'New Name'),
+    ('submissions/2020-09-25_UNISAL', 'UNISAL'),
+    ('submissions/2021-11-10_fresh', 'Fresh'),
+]
+MIT300_LIVE = MIT300_WITH_COMMENTS + [('submissions/2024-02-15_UNISAL_optimal_rescaling', 'UNISAL')]
+CAT2000_LIVE = [('submissions/SMILER_CAT2000/AIM_MIT', 'AIM')]
+
+
+@pytest.fixture(scope='module')
+def website_repo(tmp_path_factory):
+    """Six commits replaying the shapes of the real history: a link before the page (MIT300), a page
+    before its link (CAT2000), name-only rows, a row renamed to today's spelling before the comments
+    arrived (DeepGaze II E), the commit that introduced the comments (with one genuinely new row), a row
+    renamed in that commit, and a later submission that shares its name with an older row."""
+    repo = tmp_path_factory.mktemp('website')
+    git(repo, 'init', '-q')
+    commits = {}
+    commits['link'] = commit(repo, '2019-10-17', {'index.html': index_page(['https://saliency.mit.edu/results.html'])})
+    commits['mit300_launch'] = commit(repo, '2019-10-24', {'results.html': old_page(MIT300_AT_LAUNCH)})
+    commits['2020'] = commit(repo, '2020-10-14', {'results.html': old_page(MIT300_2020),
+                                                  'results_CAT2000.html': old_page([(None, 'AIM')])})
+    commits['renamed'] = commit(repo, '2021-03-30', {'results.html': old_page(MIT300_2021)})
+    commits['comments'] = commit(repo, '2021-11-15', {'results.html': old_page(MIT300_WITH_COMMENTS),
+                                                      'results_CAT2000.html': old_page(CAT2000_LIVE)})
+    commits['live'] = commit(repo, '2024-05-17', {'results.html': new_page(MIT300_LIVE),
+                                                  'results_CAT2000.html': new_page(CAT2000_LIVE),
+                                                  'index.html': index_page(['/results.html', '/results_CAT2000.html'])})
+    return repo, commits
+
+
+def test_launch_is_the_first_commit_with_both_the_page_and_a_link_to_it(website_repo):
+    repo, commits = website_repo
+    launches = extraction.extract(repo).launches
+    assert (launches['MIT300'].short_hash, launches['MIT300'].date) == (commits['mit300_launch'], '2019-10-24')
+    assert (launches['CAT2000'].short_hash, launches['CAT2000'].date) == (commits['live'], '2024-05-17')
+    assert 'COCO-Freeview' not in launches
+
+
+def test_every_live_row_gets_its_first_commit_and_match_method(website_repo):
+    repo, commits = website_repo
+    rows = {row.directory: row for row in extraction.extract(repo).rows}
+    assert len(rows) == len(MIT300_LIVE) + len(CAT2000_LIVE)
+
+    def located(directory):
+        row = rows[directory]
+        return row.dataset, row.display_name, row.added_to_leaderboard, row.commit, row.match
+
+    assert located('submissions/initial/IttiKoch') == ('MIT300', 'IttiKoch', '2019-10-24', commits['mit300_launch'], 'launch')
+    assert located('submissions/initial/DeepGazeII') == ('MIT300', 'DeepGaze II', '2019-10-24', commits['mit300_launch'], 'launch')
+    assert located('submissions/initial/gold_standard') == ('MIT300', 'Gold Standard', '2019-10-24', commits['mit300_launch'], 'launch')
+    assert located('submissions/2020-09-24_3-DRSE-MIT300') == ('MIT300', 'DeepGaze IIE', '2021-03-30', commits['renamed'], 'name')
+    assert located('submissions/2020-09-25_UNISAL') == ('MIT300', 'UNISAL', '2020-10-14', commits['2020'], 'name')
+    # dated after the version before the comments arrived, so it cannot have been there under another name
+    assert located('submissions/2021-11-10_fresh') == ('MIT300', 'Fresh', '2021-11-15', commits['comments'], 'comment')
+    # the resubmission's directory is dated after the older UNISAL row, so its name cannot match it
+    assert located('submissions/2024-02-15_UNISAL_optimal_rescaling') == ('MIT300', 'UNISAL', '2024-05-17', commits['live'], 'comment')
+    assert located('submissions/SMILER_CAT2000/AIM_MIT') == ('CAT2000', 'AIM', '2024-05-17', commits['live'], 'launch')
+
+
+def test_a_row_first_seen_when_the_comments_arrived_was_there_before_under_another_name(website_repo):
+    repo, commits = website_repo
+    rows = {row.directory: row for row in extraction.extract(repo).rows}
+    renamed = rows['submissions/2020-01-01_renamed']
+    assert (renamed.added_to_leaderboard, renamed.commit, renamed.match) == ('', '', 'unmatched')
+    assert '2021-11-15' in renamed.note
+
+
+def test_vanished_name_cells_are_reported_and_linked_to_rows_with_the_same_compact_name(website_repo):
+    repo, commits = website_repo
+    result = extraction.extract(repo)
+    vanished = {name.name: (name.first.date, name.last.date) for name in result.vanished['MIT300']}
+    assert vanished == {'DeepGaze II E': ('2020-10-14', '2020-10-14'), 'Old Name': ('2020-10-14', '2021-03-30')}
+    assert result.vanished['CAT2000'] == []
+    deepgaze_iie = {row.directory: row for row in result.rows}['submissions/2020-09-24_3-DRSE-MIT300']
+    assert "'DeepGaze II E'" in deepgaze_iie.note and '2020-10-14' in deepgaze_iie.note and commits['2020'] in deepgaze_iie.note
+
+
+def test_a_name_already_on_the_page_before_the_directory_date_is_noted(website_repo):
+    repo, commits = website_repo
+    rows = {row.directory: row for row in extraction.extract(repo).rows}
+    later_submission = rows['submissions/2024-02-15_UNISAL_optimal_rescaling']
+    assert '2020-10-14' in later_submission.note and commits['2020'] in later_submission.note and '2024-02-15' in later_submission.note
+    assert rows['submissions/2020-09-25_UNISAL'].note == ''
+
+
+# --- collision flags ----------------------------------------------------------------------------
+
+def review_row(dataset, directory, name, model_id):
+    return extraction.ReviewRow(dataset=dataset, directory=directory, display_name=name, added_to_leaderboard='2024-01-01',
+                                commit='abc1234', match='comment', model_id=model_id, collision='', note='')
+
+
+def test_collision_flags_name_the_other_row_of_the_same_dataset():
+    rows = extraction.flag_collisions([
+        review_row('CAT2000', 'submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling', 'UNISAL', 'unisal'),
+        review_row('CAT2000', 'submissions/2025-06-18_UNISAL_CAT2000', 'UNISAL', 'unisal'),
+        review_row('MIT300', 'submissions/2020-09-25_UNISAL', 'UNISAL', 'unisal'),
+        review_row('MIT300', 'submissions/2026-03-18_MFA_InverseSquare', 'MFA', 'mfa'),
+        review_row('MIT300', 'submissions/2026-11-02_MFA_v2_MIT300', 'MFA v2', 'mfa-v2'),
+        review_row('MIT300', 'submissions/initial/DeepGazeI', 'DeepGaze I', 'deepgaze-i'),
+        review_row('MIT300', 'submissions/initial/DeepGazeII', 'DeepGaze II', 'deepgaze-ii'),
+        review_row('COCO-Freeview', 'submissions/initial_COCO-Freeview/DeepGazeII', 'DeepGaze II', 'deepgaze-ii'),
+    ])
+    collisions = {row.directory: row.collision for row in rows}
+    assert collisions == {
+        'submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling': 'same id as submissions/2025-06-18_UNISAL_CAT2000',
+        'submissions/2025-06-18_UNISAL_CAT2000': 'same id as submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling',
+        'submissions/2020-09-25_UNISAL': '',
+        'submissions/2026-03-18_MFA_InverseSquare': 'has the variant submissions/2026-11-02_MFA_v2_MIT300',
+        'submissions/2026-11-02_MFA_v2_MIT300': 'variant of submissions/2026-03-18_MFA_InverseSquare',
+        'submissions/initial/DeepGazeI': '',
+        'submissions/initial/DeepGazeII': '',
+        'submissions/initial_COCO-Freeview/DeepGazeII': '',
+    }
+
+
+def test_a_name_known_to_be_shared_by_different_models_is_flagged_on_every_dataset():
+    rows = extraction.flag_collisions([
+        review_row('MIT300', 'submissions/2022-05-21_best_mit300_test', 'Ani', 'ani'),
+        review_row('CAT2000', 'submissions/2022-05-23_hybrid_cat2000_maps_test', 'Ani', 'ani'),
+    ])
+    assert all('several datasets' in row.collision for row in rows)
+
+
+# --- command ------------------------------------------------------------------------------------
+
+
+def test_command_writes_the_review_csv_and_reports_launches_and_counts(website_repo, tmp_path):
+    repo, commits = website_repo
+    output = tmp_path / 'review.csv'
+    result = CliRunner().invoke(extraction.main, [str(repo), '--output', str(output)])
+    assert result.exit_code == 0, result.output
+
+    with open(output, newline='') as csv_file:
+        lines = list(csv.DictReader(csv_file))
+    assert list(lines[0]) == ['dataset', 'directory', 'display_name', 'added_to_leaderboard', 'commit', 'match', 'model_id', 'collision', 'note']
+    assert len(lines) == len(MIT300_LIVE) + len(CAT2000_LIVE)
+    by_directory = {line['directory']: line for line in lines}
+    assert by_directory['submissions/initial/IttiKoch']['added_to_leaderboard'] == '2019-10-24'
+    assert by_directory['submissions/initial/IttiKoch']['model_id'] == 'ittikoch'
+    assert by_directory['submissions/2020-01-01_renamed']['match'] == 'unmatched'
+    assert 'same id as' in by_directory['submissions/2024-02-15_UNISAL_optimal_rescaling']['collision']
+
+    assert f'MIT300: 2019-10-24 ({commits["mit300_launch"]})' in result.output
+    assert f'CAT2000: 2024-05-17 ({commits["live"]})' in result.output
+    assert 'unmatched: 1' in result.output
+    assert "'Old Name'" in result.output and "'DeepGaze II E'" in result.output
+    assert str(output) in result.output
+
