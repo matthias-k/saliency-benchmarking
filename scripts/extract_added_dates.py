@@ -7,6 +7,7 @@ live render and writes a CSV for the user's review. Nothing under `submissions/`
 
     python scripts/extract_added_dates.py                     # html/ at its pushed state
     python scripts/extract_added_dates.py html --ref HEAD -o review.csv
+    python scripts/extract_added_dates.py --reviewed docs/issues/website-provenance/added_dates_review.csv
 
 Rules (spec "Extraction"):
 
@@ -31,6 +32,11 @@ Rules (spec "Extraction"):
 * The proposed `model.id` is the slug of the displayed name, or of its trailing parenthesized
   abbreviation ("Saliency Attentive Model (SAM-ResNet)" -> `sam-resnet`); the same name on several
   datasets gives the same id. Collisions to decide by hand are flagged, see `flag_collisions`.
+* Refresh (`--reviewed`): rows went live after the review list was written. The reviewed rows are
+  kept as reviewed (ids, flags, notes; a rerun that finds another date or no longer finds the row
+  says so in the note), rows new on the live render are appended and marked, with the reviewed id
+  of a reviewed row of the same name, and flagged against the live rows only. Run it before
+  applying the list (ticket 04) and after every push in between; review the marked rows.
 """
 import csv
 import re
@@ -409,29 +415,31 @@ class ReviewRow(NamedTuple):
 NAMES_SHARED_BY_DIFFERENT_MODELS = {'Ani'}
 
 
-def flag_collisions(rows):
-    """Fills the collision column: the same proposed id twice on one dataset, an id that extends
-    another id of the same dataset by a suffix (Emotiva and Emotiva V2, TranSalNet and
+def collision_flags(row, rows):
+    """The row's collisions among `rows`: the same proposed id twice on one dataset, an id that
+    extends another id of the same dataset by a suffix (Emotiva and Emotiva V2, TranSalNet and
     TranSalNet_Dense), and the names known to hide different models on several datasets. Declared
     versions of one row (`EARLIER_VERSIONS`) share their id by design and are not flagged."""
-    flagged = []
-    for row in rows:
-        flags = []
-        for other in rows:
-            if other is row or other.dataset != row.dataset or are_versions(row.directory, other.directory):
-                continue
-            if other.model_id == row.model_id:
-                flags.append(f'same id as {other.directory}')
-            elif row.model_id.startswith(other.model_id + '-'):
-                flags.append(f'variant of {other.directory}')
-            elif other.model_id.startswith(row.model_id + '-'):
-                flags.append(f'has the variant {other.directory}')
-        if row.display_name in NAMES_SHARED_BY_DIFFERENT_MODELS:
-            datasets = {other.dataset for other in rows if other.display_name == row.display_name}
-            if len(datasets) > 1:
-                flags.append(f'the name is on several datasets ({", ".join(sorted(datasets))}) for probably different models')
-        flagged.append(row._replace(collision='; '.join(flags)))
-    return flagged
+    flags = []
+    for other in rows:
+        if other is row or other.dataset != row.dataset or are_versions(row.directory, other.directory):
+            continue
+        if other.model_id == row.model_id:
+            flags.append(f'same id as {other.directory}')
+        elif row.model_id.startswith(other.model_id + '-'):
+            flags.append(f'variant of {other.directory}')
+        elif other.model_id.startswith(row.model_id + '-'):
+            flags.append(f'has the variant {other.directory}')
+    if row.display_name in NAMES_SHARED_BY_DIFFERENT_MODELS:
+        datasets = {other.dataset for other in rows if other.display_name == row.display_name}
+        if len(datasets) > 1:
+            flags.append(f'the name is on several datasets ({", ".join(sorted(datasets))}) for probably different models')
+    return flags
+
+
+def flag_collisions(rows):
+    """Fills the collision column of every row, see `collision_flags`."""
+    return [row._replace(collision='; '.join(collision_flags(row, rows))) for row in rows]
 
 
 # Earlier versions of live rows, not public today: {live row's directory: earlier directory}. The
@@ -451,6 +459,7 @@ def with_remark(location, remark):
 
 
 class Extraction(NamedTuple):
+    ref: Commit     # the live render the rows were taken from
     launches: dict  # dataset -> Commit
     rows: List[ReviewRow]
     vanished: dict  # dataset -> List[VanishedName]
@@ -470,6 +479,7 @@ def extract(website_repo, ref=None):
     """Launch per dataset, one review row per public row of the live render (plus its declared
     earlier version) and the vanished names per dataset (pages missing at `ref` are skipped)."""
     website = Website(website_repo, ref or live_ref(website_repo))
+    ref_commit = website.commits()[-1]
     live_pages = website.pages(website.ref)
     launches, located, vanished = {}, [], {}
     for dataset, page in RESULTS_PAGE_BY_DATASET.items():
@@ -504,7 +514,66 @@ def extract(website_repo, ref=None):
                       added_to_leaderboard=location.added_to_leaderboard, commit=location.commit,
                       match=location.match, model_id=ids[row.name], collision='', note=location.note)
             for dataset, row, location in located]
-    return Extraction(launches, flag_collisions(rows), vanished)
+    return Extraction(ref_commit, launches, flag_collisions(rows), vanished)
+
+
+# --- refreshing a reviewed list -----------------------------------------------------------------
+
+class Refresh(NamedTuple):
+    rows: List[ReviewRow]       # the reviewed rows in their order, then the new rows
+    new: List[ReviewRow]        # rows of the rerun the review doesn't know (marked in their note)
+    gone: List[ReviewRow]       # reviewed rows the rerun doesn't find (neither live nor declared versions)
+    differing: List[ReviewRow]  # reviewed rows for which the rerun finds another date or commit
+
+
+def read_csv(path):
+    with open(path, newline='') as csv_file:
+        reader = csv.DictReader(csv_file)
+        if reader.fieldnames != list(ReviewRow._fields):
+            raise click.ClickException(f'{path}: columns {reader.fieldnames} are not the review list\'s {list(ReviewRow._fields)}')
+        return [ReviewRow(**line) for line in reader]
+
+
+def joined(*parts):
+    return '; '.join(filter(None, parts))
+
+
+def refresh(rerun, reviewed, ref):
+    """Merges a rerun into the reviewed list (`ref` describes the live render of the rerun).
+
+    Reviewed rows are kept as reviewed, in their order: their ids, flags and notes are the review's;
+    a rerun that finds another date or commit, a renamed live row, or no row at all gets a remark
+    in the note (a row that vanished while a new row carries its name is probably its earlier
+    version). New rows are appended, marked in their note, with the reviewed id of the first reviewed
+    row of the same name (so a resubmission and a model's row on another dataset follow the review),
+    and flagged against the live rows only; the reviewed live rows get the new flags added."""
+    reviewed_keys = {(row.dataset, row.directory) for row in reviewed}
+    found = {(row.dataset, row.directory): row for row in rerun}
+    reviewed_ids = {row.display_name: row.model_id for row in reversed(reviewed)}
+    new = [row._replace(model_id=reviewed_ids.get(row.display_name, row.model_id), note=joined(row.note, 'new since the review'))
+           for row in rerun if (row.dataset, row.directory) not in reviewed_keys]
+    live = [row for row in reviewed if (row.dataset, row.directory) in found] + new
+    new_directories = {row.directory for row in new}
+    rows, gone, differing = [], [], []
+    for row in reviewed:
+        rerun_row = found.get((row.dataset, row.directory))
+        if rerun_row is None:
+            successor = next((other for other in new if other.dataset == row.dataset and other.display_name == row.display_name), None)
+            row = row._replace(note=joined(row.note, f'not on the live render ({ref})' + (
+                f'; {successor.directory} is live under the same name (an earlier version of it if that replaced the row)' if successor else '')))
+            gone.append(row)
+        else:
+            if (rerun_row.added_to_leaderboard, rerun_row.commit) != (row.added_to_leaderboard, row.commit):
+                row = row._replace(note=joined(row.note, f'the rerun finds {rerun_row.added_to_leaderboard or "no date"} ({rerun_row.commit or rerun_row.match}) '
+                                                         f'instead of {row.added_to_leaderboard or "no date"} ({row.commit or row.match})'))
+                differing.append(row)
+            if rerun_row.display_name != row.display_name:
+                row = row._replace(note=joined(row.note, f'renamed on the live render to {rerun_row.display_name!r}'))
+            new_flags = [flag for flag in collision_flags(row, live) if any(directory in flag for directory in new_directories)]
+            row = row._replace(collision=joined(row.collision, *new_flags))
+        rows.append(row)
+    new = [row._replace(collision='; '.join(collision_flags(row, live))) for row in new]
+    return Refresh(rows + new, new, gone, differing)
 
 
 # --- command ------------------------------------------------------------------------------------
@@ -514,7 +583,7 @@ DEFAULT_OUTPUT = REPO / 'docs' / 'issues' / 'website-provenance' / 'added_dates_
 
 def write_csv(rows, output):
     with open(output, 'w', newline='') as csv_file:
-        writer = csv.DictWriter(csv_file, fieldnames=ReviewRow._fields)
+        writer = csv.DictWriter(csv_file, fieldnames=ReviewRow._fields, lineterminator='\n')
         writer.writeheader()
         writer.writerows(row._asdict() for row in rows)
 
@@ -523,14 +592,29 @@ def write_csv(rows, output):
 @click.argument('website_repo', default=str(REPO / 'html'))
 @click.option('--ref', default=None, help='Commit of the live render (default: the upstream branch, else HEAD).')
 @click.option('-o', '--output', default=str(DEFAULT_OUTPUT), show_default=True, help='The review CSV to write.')
-def main(website_repo, ref, output):
+@click.option('--reviewed', default=None, type=click.Path(exists=True, dir_okay=False),
+              help='A review CSV under review: keep its rows as reviewed, append and mark the rows that went live since.')
+def main(website_repo, ref, output, reviewed):
     """Reconstruct when every public leaderboard row went live and propose model ids (review CSV)."""
     extraction = extract(website_repo, ref)
-    write_csv(extraction.rows, output)
-
     click.echo('Launch per leaderboard (first commit with the page and a link to it):')
     for dataset, launch_commit in extraction.launches.items():
         click.echo(f'  {dataset}: {describe(launch_commit)}')
+    if reviewed:
+        refreshed = refresh(extraction.rows, read_csv(reviewed), describe(extraction.ref))
+        write_csv(refreshed.rows, output)
+        click.echo(f'Refreshed {reviewed} against the live render {describe(extraction.ref)}: '
+                   f'{len(refreshed.rows) - len(refreshed.new)} reviewed rows kept, {len(refreshed.new)} new, '
+                   f'{len(refreshed.gone)} no longer on the live render, {len(refreshed.differing)} with another date in the rerun')
+        for title, selected in [('New rows (review them)', refreshed.new), ('No longer on the live render', refreshed.gone),
+                                ('Another date in the rerun (reviewed value kept)', refreshed.differing)]:
+            click.echo(f'{title}: {len(selected)}')
+            for row in selected:
+                click.echo(f'  {row.dataset} | {row.directory} | {row.display_name} | {row.added_to_leaderboard} | {row.model_id} | {row.collision or row.note}')
+        click.echo(f'Review CSV ({len(refreshed.rows)} rows): {output}')
+        return
+
+    write_csv(extraction.rows, output)
     click.echo('Rows per match method:')
     for dataset in extraction.launches:
         counts = Counter(row.match for row in extraction.rows if row.dataset == dataset)

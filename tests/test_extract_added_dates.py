@@ -353,6 +353,78 @@ def test_a_name_known_to_be_shared_by_different_models_is_flagged_on_every_datas
     assert all('several datasets' in row.collision for row in rows)
 
 
+# --- refreshing a reviewed list -----------------------------------------------------------------
+
+REF = '2026-11-13 (00becd3)'
+
+
+def test_refresh_keeps_reviewed_rows_as_reviewed_and_appends_new_rows_marked():
+    reviewed = [
+        review_row('MIT300', 'submissions/SMILER/SUN_MIT', 'http://cseweb.ucsd.edu/~l6zhang/', 'sun')._replace(note='id chosen by hand'),
+        review_row('MIT300', 'submissions/2026-11-02_xSoyelNet-ML_MIT300', 'xSoyelNet-ML', 'xsoyelnet-ml'),
+    ]
+    rerun = [
+        review_row('MIT300', 'submissions/SMILER/SUN_MIT', 'http://cseweb.ucsd.edu/~l6zhang/', 'http-cseweb-ucsd-edu-l6zhang'),
+        review_row('MIT300', 'submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300', 'xSoyelNet-ML', 'xsoyelnet-ml'),
+        review_row('CAT2000', 'submissions/2026-11-02_NeuMa-v1_CAT2000', 'NeuMa v1.2', 'neuma-v1-2'),
+    ]
+    result = extraction.refresh(rerun, reviewed, REF)
+    assert [row.directory for row in result.rows] == [
+        'submissions/SMILER/SUN_MIT', 'submissions/2026-11-02_xSoyelNet-ML_MIT300',
+        'submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300', 'submissions/2026-11-02_NeuMa-v1_CAT2000']
+    sun, replaced, probabilistic, neuma = result.rows
+    assert sun == reviewed[0]  # the review wins, nothing to remark
+    assert replaced.note == (f'not on the live render ({REF}); submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300 is live '
+                             'under the same name (an earlier version of it if that replaced the row)')
+    assert replaced.collision == ''
+    assert (probabilistic.model_id, probabilistic.collision, probabilistic.note) == ('xsoyelnet-ml', '', 'new since the review')
+    assert neuma.note == 'new since the review'
+    assert [row.directory for row in result.new] == [probabilistic.directory, neuma.directory]
+    assert [row.directory for row in result.gone] == [replaced.directory]
+    assert result.differing == []
+
+
+def test_new_rows_inherit_the_reviewed_id_of_their_name_and_are_flagged_against_live_rows_only():
+    reviewed = [
+        review_row('MIT300', 'submissions/2026-11-02_NeuMa-v1_MIT300', 'NeuMa v1.2', 'neuma'),
+        review_row('CAT2000', 'submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling', 'UNISAL', 'unisal'),
+        review_row('CAT2000', 'submissions/2020-01-01_old', 'Old', 'old'),
+    ]
+    rerun = [
+        review_row('MIT300', 'submissions/2026-11-02_NeuMa-v1_MIT300', 'NeuMa v1.2', 'neuma-v1-2'),
+        review_row('CAT2000', 'submissions/2026-11-02_NeuMa-v1_CAT2000', 'NeuMa v1.2', 'neuma-v1-2'),
+        review_row('CAT2000', 'submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling', 'UNISAL', 'unisal'),
+        review_row('CAT2000', 'submissions/2026-12-01_UNISAL_again', 'UNISAL', 'unisal'),
+        review_row('CAT2000', 'submissions/2026-12-02_new_old', 'Old', 'old'),
+    ]
+    rows = {row.directory: row for row in extraction.refresh(rerun, reviewed, REF).rows}
+    assert rows['submissions/2026-11-02_NeuMa-v1_CAT2000'].model_id == 'neuma'
+    assert rows['submissions/2026-11-02_NeuMa-v1_MIT300'] == reviewed[0]
+    assert rows['submissions/2026-12-01_UNISAL_again'].collision == 'same id as submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling'
+    assert rows['submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling'].collision == 'same id as submissions/2026-12-01_UNISAL_again'
+    # a row that is no longer live is a version of its successor, not a collision
+    assert rows['submissions/2026-12-02_new_old'].collision == ''
+    assert 'not on the live render' in rows['submissions/2020-01-01_old'].note
+
+
+def test_a_reviewed_date_is_kept_when_the_rerun_finds_another_and_the_difference_is_noted():
+    ani = review_row('MIT300', 'submissions/2022-05-21_best_mit300_test', 'Ani', 'ani')
+    reviewed = [ani._replace(added_to_leaderboard='2022-06-01', commit='1234abc', match='unmatched', note='date from the mail')]
+    rerun = [ani._replace(added_to_leaderboard='', commit='', match='unmatched')]
+    result = extraction.refresh(rerun, reviewed, REF)
+    row, = result.rows
+    assert (row.added_to_leaderboard, row.commit) == ('2022-06-01', '1234abc')
+    assert row.note == 'date from the mail; the rerun finds no date (unmatched) instead of 2022-06-01 (1234abc)'
+    assert result.differing == [row]
+
+
+def test_a_row_renamed_on_the_live_render_keeps_its_reviewed_name_with_a_remark():
+    row = review_row('MIT300', 'submissions/2020-09-24_3-DRSE-MIT300', 'DeepGaze IIE', 'deepgaze-iie')
+    refreshed, = extraction.refresh([row._replace(display_name='DeepGaze IIE (probabilistic)')], [row], REF).rows
+    assert refreshed.display_name == 'DeepGaze IIE'
+    assert refreshed.note == "renamed on the live render to 'DeepGaze IIE (probabilistic)'"
+
+
 # --- command ------------------------------------------------------------------------------------
 
 
@@ -378,3 +450,39 @@ def test_command_writes_the_review_csv_and_reports_launches_and_counts(website_r
     assert "'Old Name'" in result.output and "'DeepGaze II E'" in result.output
     assert str(output) in result.output
 
+
+
+def test_command_refreshes_a_reviewed_csv_keeping_the_review(website_repo, tmp_path):
+    repo, commits = website_repo
+    reviewed, output = tmp_path / 'reviewed.csv', tmp_path / 'refreshed.csv'
+    assert CliRunner().invoke(extraction.main, [str(repo), '--output', str(reviewed)]).exit_code == 0
+    with open(reviewed, newline='') as csv_file:
+        lines = list(csv.DictReader(csv_file))
+    # the review: an id chosen by hand, a row the website no longer shows, and 'Fresh' went live after the review
+    for line in lines:
+        if line['directory'] == 'submissions/initial/IttiKoch':
+            line['model_id'] = 'itti-koch'
+    lines = [line for line in lines if line['directory'] != 'submissions/2021-11-10_fresh']
+    lines.append(dict(lines[0], directory='submissions/2020-02-02_gone', display_name='Gone', model_id='gone', collision='', note='reviewed'))
+    with open(reviewed, 'w', newline='') as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=list(lines[0]))
+        writer.writeheader()
+        writer.writerows(lines)
+
+    result = CliRunner().invoke(extraction.main, [str(repo), '--reviewed', str(reviewed), '--output', str(output)])
+    assert result.exit_code == 0, result.output
+    with open(output, newline='') as csv_file:
+        refreshed = {line['directory']: line for line in csv.DictReader(csv_file)}
+    assert len(refreshed) == len(lines) + 1
+    assert refreshed['submissions/initial/IttiKoch']['model_id'] == 'itti-koch'
+    assert refreshed['submissions/2021-11-10_fresh']['note'] == 'new since the review'
+    assert refreshed['submissions/2020-02-02_gone']['note'] == f'reviewed; not on the live render (2024-05-17 ({commits["live"]}))'
+    assert '1 new' in result.output and 'submissions/2021-11-10_fresh' in result.output and 'submissions/2020-02-02_gone' in result.output
+
+
+def test_a_reviewed_csv_with_other_columns_is_refused(website_repo, tmp_path):
+    repo, _ = website_repo
+    reviewed = tmp_path / 'reviewed.csv'
+    reviewed.write_text('dataset,directory,decision\nMIT300,submissions/initial/IttiKoch,keep\n')
+    result = CliRunner().invoke(extraction.main, [str(repo), '--reviewed', str(reviewed), '--output', str(tmp_path / 'out.csv')])
+    assert result.exit_code != 0 and 'columns' in result.output
