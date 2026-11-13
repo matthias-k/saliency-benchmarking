@@ -199,8 +199,12 @@ MIT300_WITH_COMMENTS = [
     ('submissions/2020-01-01_renamed', 'New Name'),
     ('submissions/2020-09-25_UNISAL', 'UNISAL'),
     ('submissions/2021-11-10_fresh', 'Fresh'),
+    ('submissions/2021-11-12_soon_replaced', 'Replaced'),
+    ('submissions/2021-11-13_withdrawn', 'Withdrawn'),
 ]
-MIT300_LIVE = MIT300_WITH_COMMENTS + [('submissions/2024-02-15_UNISAL_optimal_rescaling', 'UNISAL')]
+LEFT_THE_PAGE = ('submissions/2021-11-12_soon_replaced', 'submissions/2021-11-13_withdrawn')
+MIT300_LIVE = [row for row in MIT300_WITH_COMMENTS if row[0] not in LEFT_THE_PAGE] + [
+    ('submissions/2024-01-01_replacement', 'Replaced'), ('submissions/2024-02-15_UNISAL_optimal_rescaling', 'UNISAL')]
 CAT2000_LIVE = [('submissions/SMILER_CAT2000/AIM_MIT', 'AIM'),
                 ('submissions/SMILER_CAT2000/DVA', 'Dynamic Visual Attention (DVA)'),
                 ('submissions/SMILER_CAT2000/DVAP', 'Deep Visual Attention (DVA)')]
@@ -213,8 +217,9 @@ def website_repo(tmp_path_factory):
     public today and whose numbers a later submission replaced (UNISAL, `EARLIER_VERSIONS`), a row
     renamed to today's spelling before the comments arrived (DeepGaze II E, same scores), the commit
     that introduced the comments (with one genuinely new row), a row renamed and re-evaluated in that
-    commit (Old Name), a later submission that shares its name with an older row (UNISAL), and two
-    different models with the same abbreviation (DVA)."""
+    commit (Old Name), a later submission that shares its name with an older row (UNISAL), a row that
+    left the page while a later submission of its name is live (Replaced), a row withdrawn without a
+    successor (Withdrawn), and two different models with the same abbreviation (DVA)."""
     repo = tmp_path_factory.mktemp('website')
     git(repo, 'init', '-q')
     commits = {}
@@ -243,7 +248,7 @@ def test_launch_is_the_first_commit_with_both_the_page_and_a_link_to_it(website_
 def test_every_live_row_gets_its_first_commit_and_match_method(website_repo):
     repo, commits = website_repo
     rows = {row.directory: row for row in extraction.extract(repo).rows}
-    assert len(rows) == len(MIT300_LIVE) + 1 + len(CAT2000_LIVE)  # plus the earlier UNISAL version
+    assert len(rows) == len(MIT300_LIVE) + 2 + len(CAT2000_LIVE)  # plus the earlier UNISAL version and the replaced row
 
     def located(directory):
         row = rows[directory]
@@ -312,6 +317,41 @@ def test_the_earlier_version_of_a_row_is_listed_after_it_and_not_flagged_against
     assert 'submissions/2020-09-25_UNISAL' not in earlier.collision and 'submissions/2019-11-07_UNISAL' not in later.collision
     # the 2024 submission of the same name is still a collision for both
     assert 'submissions/2024-02-15_UNISAL_optimal_rescaling' in earlier.collision
+
+
+def test_a_row_that_left_the_page_while_a_row_of_its_name_is_live_is_listed_as_its_earlier_version(website_repo):
+    repo, commits = website_repo
+    result = extraction.extract(repo)
+    directories = [row.directory for row in result.rows]
+    assert directories.index('submissions/2021-11-12_soon_replaced') == directories.index('submissions/2024-01-01_replacement') + 1
+    rows = {row.directory: row for row in result.rows}
+    earlier, later = rows['submissions/2021-11-12_soon_replaced'], rows['submissions/2024-01-01_replacement']
+    assert (earlier.dataset, earlier.display_name, earlier.added_to_leaderboard, earlier.commit, earlier.match) == (
+        'MIT300', 'Replaced', '2021-11-15', commits['comments'], 'comment')
+    assert earlier.model_id == later.model_id == 'replaced'
+    assert earlier.note == (f"earlier version of submissions/2024-01-01_replacement: on the page as 'Replaced' from 2021-11-15 "
+                            f"({commits['comments']}) to 2021-11-15 ({commits['comments']}), not public today: "
+                            'set public: true together with the one-row-per-id rule')
+    assert 'submissions/2021-11-12_soon_replaced' in later.note and '2021-11-15' in later.note
+    assert earlier.collision == '' and later.collision == ''
+    assert ('submissions/2024-01-01_replacement', 'submissions/2021-11-12_soon_replaced') in result.version_pairs
+    # a row withdrawn without a successor is reported, not listed
+    assert 'submissions/2021-11-13_withdrawn' not in rows
+    left = {row.comment: (row.name, row.first.short_hash, row.last.short_hash) for row in result.left['MIT300']}
+    assert left == {'submissions/2021-11-12_soon_replaced': ('Replaced', commits['comments'], commits['comments']),
+                    'submissions/2021-11-13_withdrawn': ('Withdrawn', commits['comments'], commits['comments'])}
+    assert result.left['CAT2000'] == []
+
+
+def test_a_row_declared_not_a_version_is_reported_with_its_reason_and_not_listed(website_repo, monkeypatch):
+    repo, commits = website_repo
+    monkeypatch.setattr(extraction, 'NOT_VERSIONS', {'submissions/2021-11-12_soon_replaced': 'the same predictions, deleted'})
+    result = extraction.extract(repo)
+    assert 'submissions/2021-11-12_soon_replaced' not in {row.directory for row in result.rows}
+    assert result.version_pairs == {('submissions/2020-09-25_UNISAL', 'submissions/2019-11-07_UNISAL')}
+    assert 'submissions/2021-11-12_soon_replaced' not in {row.directory: row for row in result.rows}['submissions/2024-01-01_replacement'].note
+    output = CliRunner().invoke(extraction.main, [str(repo), '--output', str(repo / 'review.csv')]).output
+    assert 'submissions/2021-11-12_soon_replaced' in output and 'the same predictions, deleted' in output
 
 
 # --- collision flags ----------------------------------------------------------------------------
@@ -437,7 +477,7 @@ def test_command_writes_the_review_csv_and_reports_launches_and_counts(website_r
     with open(output, newline='') as csv_file:
         lines = list(csv.DictReader(csv_file))
     assert list(lines[0]) == ['dataset', 'directory', 'display_name', 'added_to_leaderboard', 'commit', 'match', 'model_id', 'collision', 'note']
-    assert len(lines) == len(MIT300_LIVE) + 1 + len(CAT2000_LIVE)
+    assert len(lines) == len(MIT300_LIVE) + 2 + len(CAT2000_LIVE)
     by_directory = {line['directory']: line for line in lines}
     assert by_directory['submissions/initial/IttiKoch']['added_to_leaderboard'] == '2019-10-24'
     assert by_directory['submissions/initial/IttiKoch']['model_id'] == 'ittikoch'
@@ -448,6 +488,7 @@ def test_command_writes_the_review_csv_and_reports_launches_and_counts(website_r
     assert f'CAT2000: 2024-05-17 ({commits["live"]})' in result.output
     assert 'unmatched: 1' in result.output
     assert "'Old Name'" in result.output and "'DeepGaze II E'" in result.output
+    assert 'submissions/2021-11-13_withdrawn' in result.output and 'no live row' in result.output
     assert str(output) in result.output
 
 
@@ -477,6 +518,8 @@ def test_command_refreshes_a_reviewed_csv_keeping_the_review(website_repo, tmp_p
     assert refreshed['submissions/initial/IttiKoch']['model_id'] == 'itti-koch'
     assert refreshed['submissions/2021-11-10_fresh']['note'] == 'new since the review'
     assert refreshed['submissions/2020-02-02_gone']['note'] == f'reviewed; not on the live render (2024-05-17 ({commits["live"]}))'
+    # the versions found by the rerun are not flagged against each other in the refreshed list either
+    assert refreshed['submissions/2021-11-12_soon_replaced']['collision'] == '' and refreshed['submissions/2024-01-01_replacement']['collision'] == ''
     assert '1 new' in result.output and 'submissions/2021-11-10_fresh' in result.output and 'submissions/2020-02-02_gone' in result.output
 
 

@@ -26,9 +26,13 @@ Rules (spec "Extraction"):
   `unmatched`, with no date.
 * Name cells that vanished before the comments arrived (renamed or removed rows) are reported;
   a live row whose name is the same up to spacing, case and punctuation gets them in its note.
-* A live row whose model went live through an earlier submission that is not public today
-  (`EARLIER_VERSIONS`) gets that version listed after it, with the version's own date by the same
-  rules; the two share the id and are not flagged against each other.
+* A live row whose model went live through an earlier submission that is not public today gets
+  that version listed after it, with the version's own date by the same rules; the two share the
+  id and are not flagged against each other. Since the comments arrived such a version is found
+  by itself: a row that left the page while a live row carries its name (the one that went live
+  first after it). For the time before, `EARLIER_VERSIONS` declares them. A row that left the page
+  with no live row of its name is reported, not listed; so is a row declared in `NOT_VERSIONS` (the
+  page cannot tell a removed duplicate from a version).
 * The proposed `model.id` is the slug of the displayed name, or of its trailing parenthesized
   abbreviation ("Saliency Attentive Model (SAM-ResNet)" -> `sam-resnet`); the same name on several
   datasets gives the same id. Collisions to decide by hand are flagged, see `flag_collisions`.
@@ -363,6 +367,33 @@ def earlier_sighting(row, versions):
                  if not could_be_on_page(row, version) and not version.has_comments and version.row_with_name(row.name) is not None), None)
 
 
+class VanishedRow(NamedTuple):
+    """A row with a submission comment that some version shows and the live render doesn't: it left the page."""
+    comment: str
+    name: str
+    first: Commit
+    last: Commit
+
+
+def vanished_rows(versions):
+    """The rows that left the page since the comments arrived, with the first and last version showing them."""
+    live = {row.comment for row in versions[-1].rows}
+    sightings = {}
+    for version in versions:
+        for row in version.rows:
+            if row.comment and row.comment not in live:
+                sightings.setdefault(row.comment, [row.name, version.commit, version.commit])[2] = version.commit
+    return [VanishedRow(comment, name, first, last) for comment, (name, first, last) in sightings.items()]
+
+
+def successor(gone, live_rows):
+    """The live row a vanished row's model continues in: the row of the same name that went live first
+    after the vanished row's last appearance, else the last live row of that name; None without one."""
+    same = [(row, location) for row, location in live_rows if same_name(gone.name, row.name)]
+    after = [pair for pair in same if pair[1].added_to_leaderboard >= gone.last.date]
+    return min(after, key=lambda pair: pair[1].added_to_leaderboard) if after else (same[-1] if same else None)
+
+
 def vanished_names(versions):
     """Name cells of the versions before the comments arrived that no live row shows, with the first
     and last version showing them."""
@@ -415,14 +446,14 @@ class ReviewRow(NamedTuple):
 NAMES_SHARED_BY_DIFFERENT_MODELS = {'Ani'}
 
 
-def collision_flags(row, rows):
+def collision_flags(row, rows, version_pairs=frozenset()):
     """The row's collisions among `rows`: the same proposed id twice on one dataset, an id that
     extends another id of the same dataset by a suffix (Emotiva and Emotiva V2, TranSalNet and
-    TranSalNet_Dense), and the names known to hide different models on several datasets. Declared
-    versions of one row (`EARLIER_VERSIONS`) share their id by design and are not flagged."""
+    TranSalNet_Dense), and the names known to hide different models on several datasets. Versions
+    of one row (`version_pairs`, pairs of directories) share their id by design and are not flagged."""
     flags = []
     for other in rows:
-        if other is row or other.dataset != row.dataset or are_versions(row.directory, other.directory):
+        if other is row or other.dataset != row.dataset or are_versions(row.directory, other.directory, version_pairs):
             continue
         if other.model_id == row.model_id:
             flags.append(f'same id as {other.directory}')
@@ -437,32 +468,45 @@ def collision_flags(row, rows):
     return flags
 
 
-def flag_collisions(rows):
+def flag_collisions(rows, version_pairs=frozenset()):
     """Fills the collision column of every row, see `collision_flags`."""
-    return [row._replace(collision='; '.join(collision_flags(row, rows))) for row in rows]
+    return [row._replace(collision='; '.join(collision_flags(row, rows, version_pairs))) for row in rows]
 
 
-# Earlier versions of live rows, not public today: {live row's directory: earlier directory}. The
-# model was on the page through the earlier submission until the later one replaced the row's
-# numbers (UNISAL on MIT300: the non-probabilistic maps from 2020-08-17, the probabilistic ones from
-# 2020-10-14). The earlier version is listed with its own Added date, derived like every row's;
-# `public: true` goes on it together with the one-row-per-id rule (versions of one id).
+# Earlier versions of live rows from before the comments arrived, not public today: {live row's
+# directory: earlier directory}. The model was on the page through the earlier submission until the
+# later one replaced the row's numbers (UNISAL on MIT300: the non-probabilistic maps from 2020-08-17,
+# the probabilistic ones from 2020-10-14). The earlier version is listed with its own Added date,
+# derived like every row's; `public: true` goes on it together with the one-row-per-id rule.
 EARLIER_VERSIONS = {'submissions/2020-09-25_UNISAL': 'submissions/2019-11-07_UNISAL'}
 
+# Rows that left the page while a row of their name is live but are not its earlier version:
+# {directory: why}. The page history cannot tell them from a version; the decision is recorded here.
+NOT_VERSIONS = {'submissions/2025-06-18_UNISAL_COCO-Freeview':
+                'the same predictions file as submissions/2024-02-16_UNISAL_COCO-Freeview_optimal_rescaling, evaluated twice; deleted 2026-11-12'}
 
-def are_versions(directory, other_directory):
-    return EARLIER_VERSIONS.get(directory) == other_directory or EARLIER_VERSIONS.get(other_directory) == directory
+PUBLIC_AGAIN = 'not public today: set public: true together with the one-row-per-id rule'
 
 
-def with_remark(location, remark):
-    return location._replace(note='; '.join(filter(None, [location.note, remark])))
+def are_versions(directory, other_directory, version_pairs):
+    return (directory, other_directory) in version_pairs or (other_directory, directory) in version_pairs
+
+
+def joined(*parts):
+    return '; '.join(filter(None, parts))
+
+
+def with_remark(location, *remarks):
+    return location._replace(note=joined(location.note, *remarks))
 
 
 class Extraction(NamedTuple):
-    ref: Commit     # the live render the rows were taken from
-    launches: dict  # dataset -> Commit
+    ref: Commit          # the live render the rows were taken from
+    launches: dict       # dataset -> Commit
     rows: List[ReviewRow]
-    vanished: dict  # dataset -> List[VanishedName]
+    vanished: dict       # dataset -> List[VanishedName], name cells gone before the comments arrived
+    left: dict           # dataset -> List[VanishedRow], rows that left the page since
+    version_pairs: set   # (live directory, earlier directory) of the versions listed together
 
 
 def live_ref(website_repo):
@@ -476,12 +520,13 @@ def live_ref(website_repo):
 
 
 def extract(website_repo, ref=None):
-    """Launch per dataset, one review row per public row of the live render (plus its declared
-    earlier version) and the vanished names per dataset (pages missing at `ref` are skipped)."""
+    """Launch per dataset, one review row per public row of the live render, each followed by its
+    earlier versions (declared, or rows that left the page while it carries their name), and the
+    vanished names and rows per dataset (pages missing at `ref` are skipped)."""
     website = Website(website_repo, ref or live_ref(website_repo))
     ref_commit = website.commits()[-1]
     live_pages = website.pages(website.ref)
-    launches, located, vanished = {}, [], {}
+    launches, located, vanished, left, version_pairs = {}, [], {}, {}, set()
     for dataset, page in RESULTS_PAGE_BY_DATASET.items():
         if page not in live_pages:
             continue
@@ -491,20 +536,36 @@ def extract(website_repo, ref=None):
         launches[dataset] = launch_commit
         versions = page_versions(website, page, launch_commit)
         vanished[dataset] = vanished_names(versions)
+        left[dataset] = vanished_rows(versions)
+        live_rows = []
         for row in versions[-1].rows:
             if not row.comment:
                 raise click.ClickException(f'{page}: the live row {row.name!r} has no submission comment')
-            location = locate(row, versions, vanished[dataset])
-            earlier_directory = EARLIER_VERSIONS.get(row.comment)
-            if not earlier_directory:
-                located.append((dataset, row, location))
+            live_rows.append((row, locate(row, versions, vanished[dataset])))
+        earlier = {}  # live directory -> [(earlier PageRow, its Location, remark)]
+        for row, _ in live_rows:
+            declared = EARLIER_VERSIONS.get(row.comment)
+            if declared:
+                earlier_row = PageRow(declared, row.name, ())
+                earlier.setdefault(row.comment, []).append(
+                    (earlier_row, locate(earlier_row, versions, vanished[dataset]), f'earlier version of {row.comment}, {PUBLIC_AGAIN}'))
+        for gone in left[dataset]:
+            pair = successor(gone, live_rows)
+            if pair is None or gone.comment in NOT_VERSIONS:
                 continue
-            earlier_row = PageRow(earlier_directory, row.name, ())
-            earlier_location = locate(earlier_row, versions, vanished[dataset])
-            located.append((dataset, row, with_remark(location, f'its earlier version {earlier_directory} is listed below '
-                                                                f'(Added {earlier_location.added_to_leaderboard})')))
-            located.append((dataset, earlier_row, with_remark(earlier_location, f'earlier version of {row.comment}, not public today: '
-                                                                                'set public: true together with the one-row-per-id rule')))
+            row, _ = pair
+            earlier_row = PageRow(gone.comment, gone.name, ())
+            earlier.setdefault(row.comment, []).append(
+                (earlier_row, locate(earlier_row, versions, vanished[dataset]),
+                 f'earlier version of {row.comment}: on the page as {gone.name!r} from {describe(gone.first)} to {describe(gone.last)}, {PUBLIC_AGAIN}'))
+        for row, location in live_rows:
+            earlier_rows = earlier.get(row.comment, [])
+            located.append((dataset, row, with_remark(location, *[
+                f'its earlier version {earlier_row.comment} is listed below (Added {earlier_location.added_to_leaderboard})'
+                for earlier_row, earlier_location, _ in earlier_rows])))
+            for earlier_row, earlier_location, remark in earlier_rows:
+                located.append((dataset, earlier_row, with_remark(earlier_location, remark)))
+                version_pairs.add((row.comment, earlier_row.comment))
     live_directories = {row.comment for _, row, _ in located}
     unknown = sorted(set(EARLIER_VERSIONS) - live_directories)
     if unknown:
@@ -514,7 +575,7 @@ def extract(website_repo, ref=None):
                       added_to_leaderboard=location.added_to_leaderboard, commit=location.commit,
                       match=location.match, model_id=ids[row.name], collision='', note=location.note)
             for dataset, row, location in located]
-    return Extraction(ref_commit, launches, flag_collisions(rows), vanished)
+    return Extraction(ref_commit, launches, flag_collisions(rows, version_pairs), vanished, left, version_pairs)
 
 
 # --- refreshing a reviewed list -----------------------------------------------------------------
@@ -534,11 +595,7 @@ def read_csv(path):
         return [ReviewRow(**line) for line in reader]
 
 
-def joined(*parts):
-    return '; '.join(filter(None, parts))
-
-
-def refresh(rerun, reviewed, ref):
+def refresh(rerun, reviewed, ref, version_pairs=frozenset()):
     """Merges a rerun into the reviewed list (`ref` describes the live render of the rerun).
 
     Reviewed rows are kept as reviewed, in their order: their ids, flags and notes are the review's;
@@ -569,10 +626,10 @@ def refresh(rerun, reviewed, ref):
                 differing.append(row)
             if rerun_row.display_name != row.display_name:
                 row = row._replace(note=joined(row.note, f'renamed on the live render to {rerun_row.display_name!r}'))
-            new_flags = [flag for flag in collision_flags(row, live) if any(directory in flag for directory in new_directories)]
+            new_flags = [flag for flag in collision_flags(row, live, version_pairs) if any(directory in flag for directory in new_directories)]
             row = row._replace(collision=joined(row.collision, *new_flags))
         rows.append(row)
-    new = [row._replace(collision='; '.join(collision_flags(row, live))) for row in new]
+    new = [row._replace(collision='; '.join(collision_flags(row, live, version_pairs))) for row in new]
     return Refresh(rows + new, new, gone, differing)
 
 
@@ -601,7 +658,7 @@ def main(website_repo, ref, output, reviewed):
     for dataset, launch_commit in extraction.launches.items():
         click.echo(f'  {dataset}: {describe(launch_commit)}')
     if reviewed:
-        refreshed = refresh(extraction.rows, read_csv(reviewed), describe(extraction.ref))
+        refreshed = refresh(extraction.rows, read_csv(reviewed), describe(extraction.ref), extraction.version_pairs)
         write_csv(refreshed.rows, output)
         click.echo(f'Refreshed {reviewed} against the live render {describe(extraction.ref)}: '
                    f'{len(refreshed.rows) - len(refreshed.new)} reviewed rows kept, {len(refreshed.new)} new, '
@@ -629,6 +686,17 @@ def main(website_repo, ref, output, reviewed):
     for dataset, names in extraction.vanished.items():
         for name in names:
             click.echo(f'  {dataset} | {name.name!r} from {describe(name.first)} to {describe(name.last)}')
+    successors = {earlier: live for live, earlier in extraction.version_pairs}
+    click.echo(f'Rows that left the page since the comments arrived: {sum(len(rows) for rows in extraction.left.values())}')
+    for dataset, rows in extraction.left.items():
+        for row in rows:
+            if row.comment in NOT_VERSIONS:
+                fate = f'not a version: {NOT_VERSIONS[row.comment]}'
+            elif row.comment in successors:
+                fate = f'listed as the earlier version of {successors[row.comment]}'
+            else:
+                fate = 'no live row of that name: withdrawn'
+            click.echo(f'  {dataset} | {row.comment} | {row.name!r} from {describe(row.first)} to {describe(row.last)} | {fate}')
     click.echo(f'Review CSV ({len(extraction.rows)} rows): {output}')
 
 
