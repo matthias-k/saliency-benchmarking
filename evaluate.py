@@ -444,10 +444,10 @@ def _website_data(submissions_directory, only_public, dataset):
 
         data.append(row_data)
 
-    metric_names = ['IG', 'AUC', 'sAUC', 'NSS', 'CC', 'KLDiv', 'SIM']
     # per model id the latest public submission is the row, the earlier ones are its versions
     data = rows_and_versions(data)
 
+    metric_names = ['IG', 'AUC', 'sAUC', 'NSS', 'CC', 'KLDiv', 'SIM']
     default_metric_config = {'sortInitialOrder': 'desc'}
     metrics = {metric_name: dict(default_metric_config) for metric_name in metric_names}
     metrics['KLDiv']['sortInitialOrder'] = 'asc'
