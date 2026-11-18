@@ -24,12 +24,11 @@ from markupsafe import Markup
 import markdown
 import numpy as np
 import pandas as pd
-import schema
 from scipy.special import logsumexp
 from tqdm import tqdm
-import yaml
 
 from pysaliency import ModelFromDirectory, HDF5Model, SaliencyMapModelFromDirectory, HDF5SaliencyMapModel, ResizingSaliencyMapModel
+from saliency_benchmarking.config import load_config, new_config_text
 from saliency_benchmarking.constants import BASELINE_SUBMISSIONS
 
 from saliency_benchmarking.datasets import load_dataset
@@ -185,7 +184,7 @@ def _evaluate_model(dataset, evaluation_config, type, output_csv, output_npz, ev
 
 
 # def _load_location(location, evaluation='new'):
-#     config = _load_config(location)
+#     config = load_config(location)
 #     dataset = config['dataset']
 #     type = 'probabilistic' if config['model']['probabilistic'] else 'saliencymap'
 #     model_location = os.path.join(location, config['model']['filename'])
@@ -222,48 +221,6 @@ def _evaluate_model(dataset, evaluation_config, type, output_csv, output_npz, ev
 #     return benchmark, model
 
 
-MaybeString = schema.Or(str, None)
-
-display_schema = schema.Schema({
-    schema.Optional('name', default=None): str,
-    schema.Optional('published', default=''): str,
-    schema.Optional('code', default=''): MaybeString,
-    schema.Optional('evaluation_comment', default=''): str,
-    schema.Optional('first_tested', default=None): str,
-})
-
-submission_spec = schema.Schema({
-    schema.Optional('mail'): str,
-    schema.Optional('date'): str,
-    schema.Optional('message_id'): str,  # Message-ID header of the mail that delivered these predictions
-})
-
-evaluation_spec = schema.Schema({
-    schema.Optional('random_start', default=False): bool,
-    schema.Optional('disabled', default=False): bool,
-})
-
-config_schema = schema.Schema({
-    'model': {
-        'name': str,
-        'filename': str,
-        schema.Optional('model', default=None): dict,
-        'probabilistic': bool,
-        schema.Optional('loss', default=False): schema.Or('AUC', 'sAUC', 'IG', 'NSS', 'CC', 'KLDiv', 'SIM'),
-    },
-    schema.Optional('evaluation', default=evaluation_spec.validate({})): evaluation_spec,
-    schema.Optional('authors'): str,
-    schema.Optional('publication'): str,
-    schema.Optional('submitted'): str,
-    schema.Optional('submitted_first'): str,
-    schema.Optional('public', default=False): bool,
-    schema.Optional('comment'): str,
-    schema.Optional('submission', default=submission_spec.validate({})): submission_spec,
-    'dataset': schema.Or('MIT300', 'MIT1003', 'CAT2000', 'COCO-Freeview'),
-    schema.Optional('display', default=display_schema.validate({})): display_schema,
-})
-
-
 def check_previous_results(location, accept_results_after, results_directory='results', extension='.csv'):
     pattern = os.path.join(location, results_directory, f'*{extension}')
     for path in reversed(sorted(glob(pattern))):
@@ -295,13 +252,6 @@ def evaluate_location(accept_results_after, evaluation, location):
     _evaluate_location(accept_results_after, evaluation, location)
 
 
-def _load_config(location):
-    config_path = os.path.join(location, 'config.yaml')
-    if not os.path.isfile(config_path):
-        raise ValueError(f'{config_path} does not exist')
-    return config_schema.validate(yaml.safe_load(open(config_path)))
-
-
 def _evaluate_location(accept_results_after, evaluation, location):
     results_directory = 'results'
     if evaluation == 'old-python':
@@ -315,7 +265,7 @@ def _evaluate_location(accept_results_after, evaluation, location):
             print(f"Found previous results in {previous_results}")
             return
 
-    config = _load_config(location)
+    config = load_config(location)
     if config['model']['probabilistic'] and evaluation == 'old-matlab':
         print("Can't evaluate probabilistic models with matlab")
         return
@@ -361,7 +311,7 @@ def _evaluate_location(accept_results_after, evaluation, location):
 def evaluate(accept_results_after, submissions_directory, dataset):
     for full_path in iterate_submissions(submissions_directory):
         print("Evaluating", full_path)
-        config = _load_config(full_path)
+        config = load_config(full_path)
         if dataset and dataset.lower() != config['dataset'].lower():
             print("Skipping because wrong dataset")
             continue
@@ -399,7 +349,7 @@ def _print_submission_mail(submission):
 
 
 def _print_results(accept_results_after, submission):
-    config = _load_config(submission)
+    config = load_config(submission)
     results = prepare_results_from_location(submission, only_published=False)
     # results_matlab = prepare_results_from_location(submission, only_published=False, results_directory='results-old-matlab')
 
@@ -434,7 +384,7 @@ def prepare_results_from_location(location, only_published=True, results_directo
     previous_results_file = check_previous_results(location, accept_results_after="2000", results_directory=results_directory)
     if not previous_results_file:
         return None
-    config = _load_config(location)
+    config = load_config(location)
     if only_published and not config['public']:
         return None
 
@@ -464,7 +414,7 @@ def _leaderboard(submissions_directory, only_public, dataset):
         this_results = prepare_results_from_location(full_path, only_published=only_public)
         if this_results is not None:
             this_results['directory'] = full_path
-            config = _load_config(full_path)
+            config = load_config(full_path)
             if config['dataset'] == dataset:
                 results.append(this_results)
 
@@ -485,7 +435,7 @@ def _website_data(submissions_directory, only_public, dataset):
     for _, row in leaderboard.iterrows():
         row_data = dict(row)
         row_data = {key: _fix_nan(value) for key, value in row_data.items()}
-        row_data['config'] = _load_config(row['directory'])
+        row_data['config'] = load_config(row['directory'])
 
         dates = get_result_dates(row['directory'])
         row_data['first_tested'] = min(dates).isoformat()
@@ -512,6 +462,9 @@ def _website_data(submissions_directory, only_public, dataset):
 @click.option('--only-public/--not-only-public', '-p', default=True)
 @click.option('-o', '--output', default='html/data.json')
 def website_data(submissions_directory, only_public, output):
+    for location in iterate_submissions(submissions_directory):
+        load_config(location)  # every config validates, public or not: the strict schema catches renamed and retired keys
+
     website_data = {}
     for dataset in ['MIT300', 'CAT2000', 'COCO-Freeview']:
         website_data[dataset] = _website_data(submissions_directory, only_public, dataset)
@@ -558,27 +511,9 @@ def _setup_model(date, probabilistic, location, dataset, submissions_directory, 
         prediction_location = 'predictions'
         os.makedirs(os.path.join(model_directory, 'predictions'), exist_ok=True)
 
-    config = {
-        'model': {
-            'filename': prediction_location,
-            'name': name,
-            'probabilistic': probabilistic,
-        },
-        'dataset': dataset,
-        'public': False,
-    }
-
-    with open(os.path.join(model_directory, 'config.yaml'), 'w') as f:
-        yaml.dump(config, f, default_flow_style=False)
-        f.write("submission:\n")
-        f.write("  mail: null\n")
-        f.write("  date: null\n")
-        f.write("  message_id: null\n")
-        f.write("display:\n")
-        f.write("  #name:\n")
-        f.write("  #published:\n")
-        f.write("  evaluation_comment: {} from authors\n".format('predictions' if probabilistic else 'maps'))
-        f.write("  #code:\n")
+    with open(os.path.join(model_directory, 'config.yaml'), 'w', encoding='utf-8') as f:
+        f.write(new_config_text(name=name, filename=prediction_location, probabilistic=probabilistic, dataset=dataset))
+    load_config(model_directory)  # the written config validates
 
     return model_directory
 
@@ -633,7 +568,7 @@ def process_location(accept_results_after, location):
 
 
 def _process_location(accept_results_after, location):
-    # config = _load_config(location)
+    # config = load_config(location)
     _evaluate_location(accept_results_after, evaluation='new', location=location)
     # if config['dataset'].lower() not in ['coco-freeview']:
     #     _evaluate_location(accept_results_after, evaluation='old-matlab', location=location)

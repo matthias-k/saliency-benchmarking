@@ -23,7 +23,7 @@ External researchers submit model predictions on the test sets; we evaluate them
 
 * `evaluate.py` — click CLI, the entry point for everything (see commands below).
 * `saliency_benchmarking/` — benchmark classes (`evaluation.py`: `MIT300`, `CAT2000`, `COCO_Freeview`, ...),
-  dataset loading, archive model wrappers.
+  dataset loading, archive model wrappers, the `config.yaml` schema (`config.py`).
 * `submissions/<YYYY-MM-DD>_<name>/` — one dir per submission: `config.yaml` + predictions
   (zip/hdf5/dir) + `results/<timestamp>.{csv,npz}`. Git-ignored (not versioned!). Dirs starting
   with `_` or `.` are skipped. `submissions/initial*/centerbias` are the IG baselines.
@@ -82,7 +82,8 @@ flags or moves mails):
    * Do **not** use `process-submission` — it opens `vim`.
 2. Link the submission to its mail: `scripts/mail.py save-mail UID submissions/<dir>` (UID = the mail
    that delivered *these* predictions, e.g. the resubmission, not the original thread start).
-   Edit `config.yaml`: `submission.mail` (`"Name <address>"`), `submission.date` (date of that mail,
+   Edit `config.yaml` (its optional keys are written as commented lines; uncomment what you fill):
+   `submission.mail` (`"Name <address>"`), `submission.date` (date of that mail,
    quoted: `"YYYY-MM-DD"`, the schema rejects an unquoted YAML date),
    `submission.message_id` (printed by `save-mail`), leave `public: false`.
 3. Evaluate and print the results mail:
@@ -152,7 +153,12 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
 
 ## Making a submission public / updating the website
 
-1. In `config.yaml` set `public: true` and fill `display:` (`name`, `published`, `code` as markdown links).
+1. In `config.yaml` set `public: true` and fill `display:` (`name`, `publication`, `code` as markdown
+   links; `publication_date`, the model's first public date, preprint or paper, as a quoted `"YYYY-MM-DD"`,
+   `"YYYY-MM"` or `"YYYY"`, together with `publication_date_source`, the URL it was taken from;
+   `added_to_leaderboard`, the day the row goes live, quoted `"YYYY-MM-DD"`) and `model.id` (a slug such as
+   `deepgaze-iie`, the same for one model on every dataset). The schema (`saliency_benchmarking/config.py`)
+   is strict: `website-data` validates every config and rejects unknown or renamed keys.
 2. `./run_singularity_server.sh make update-website-data` (writes `html/data.json`) →
    `make check-website` (renders locally with the conda env, since `render.py` needs `staticjinja`,
    which is not in the container; then `scripts/check_website.py`, see its docstring, compares every
