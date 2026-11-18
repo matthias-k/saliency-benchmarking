@@ -15,8 +15,8 @@ Rules (spec "Extraction"):
   rendered page links to it. Rows present at launch get the launch date (match `launch`).
 * Later rows get the date of the first commit showing them: by their `<!-- submissions/<dir> -->`
   comment where the page has comments (since 2021-11-15, match `comment`), before that by a name
-  cell that is exactly the displayed name (match `name`; DeepGaze II is neither DeepGaze IIE nor
-  "DeepGaze II E") or by a row with the same metric values (match `scores`: a renamed row keeps
+  cell that is exactly the displayed name or a declared former name of it (`FORMER_NAMES`; match
+  `name`; DeepGaze II is neither DeepGaze IIE nor "DeepGaze II E") or by a row with the same metric values (match `scores`: a renamed row keeps
   its scores, so "DeepGaze II E" is found for DeepGaze IIE; the note says under which name). A
   row's directory date prefix is the earliest day it can have gone live, so a later submission
   doesn't match the older row of the same name (when the name was on the page before that day,
@@ -157,6 +157,16 @@ def same_name(name, cell_text):
     return ' '.join(name.split()) == ' '.join(cell_text.split())
 
 
+# Live names whose rows went by another name before the comments arrived, renamed by the benchmark
+# team: {live name: former names}. A row is also searched under its former names.
+FORMER_NAMES = {'SUN': ('http://cseweb.ucsd.edu/~l6zhang/',)}
+
+
+def names_of(name):
+    """The displayed name and its declared former names."""
+    return (name, *FORMER_NAMES.get(name, ()))
+
+
 def compact(name):
     """Letters and digits only, lowercase: "DeepGaze II E" and "DeepGaze IIE" have the same compact name."""
     return re.sub(r'[^a-z0-9]', '', name.lower())
@@ -226,7 +236,7 @@ class PageVersion(NamedTuple):
         return next((row for row in self.rows if row.comment == comment), None)
 
     def row_with_name(self, name):
-        return next((row for row in self.rows if same_name(name, row.name)), None)
+        return next((row for row in self.rows if any(same_name(candidate, row.name) for candidate in names_of(name))), None)
 
     def row_with_scores(self, scores):
         return next((row for row in self.rows if same_scores(scores, row.scores)), None)
@@ -414,14 +424,15 @@ def describe(commit):
 
 def locate(row, versions, vanished):
     """When a live row first appeared in the page's versions since the launch, with remarks on an
-    earlier sighting of its name and on vanished names that are its name up to spacing and punctuation."""
+    earlier sighting of its name and on vanished names that are its name up to spacing and
+    punctuation, or its declared former names."""
     location = first_appearance(row, versions)
     remarks = [location.note]
     sighting = earlier_sighting(row, versions)
     if sighting:
         remarks.append(f'the name was on the page from {describe(sighting.commit)}, before the directory date '
                        f'{directory_date(row.comment)}: an earlier submission of the model')
-    aliases = [name for name in vanished if compact(name.name) == compact(row.name)]
+    aliases = [name for name in vanished if compact(name.name) == compact(row.name) or name.name in FORMER_NAMES.get(row.name, ())]
     if aliases:
         remarks.append('earlier as ' + ', '.join(f'{alias.name!r} from {describe(alias.first)} to {describe(alias.last)}' for alias in aliases))
     return location._replace(note='; '.join(filter(None, remarks)))
@@ -595,15 +606,21 @@ def read_csv(path):
         return [ReviewRow(**line) for line in reader]
 
 
-def refresh(rerun, reviewed, ref, version_pairs=frozenset()):
-    """Merges a rerun into the reviewed list (`ref` describes the live render of the rerun).
+def remarked(row, remark):
+    """The row with the remark in its note, once."""
+    return row if remark in row.note else row._replace(note=joined(row.note, remark))
+
+
+def refresh(rerun, reviewed, version_pairs=frozenset()):
+    """Merges a rerun into the reviewed list.
 
     Reviewed rows are kept as reviewed, in their order: their ids, flags and notes are the review's;
     a rerun that finds another date or commit, a renamed live row, or no row at all gets a remark
     in the note (a row that vanished while a new row carries its name is probably its earlier
     version). New rows are appended, marked in their note, with the reviewed id of the first reviewed
     row of the same name (so a resubmission and a model's row on another dataset follow the review),
-    and flagged against the live rows only; the reviewed live rows get the new flags added."""
+    and flagged against the live rows only; the reviewed live rows get the new flags added.
+    Refreshing a refreshed list again adds nothing: remarks and flags are added once."""
     reviewed_keys = {(row.dataset, row.directory) for row in reviewed}
     found = {(row.dataset, row.directory): row for row in rerun}
     reviewed_ids = {row.display_name: row.model_id for row in reversed(reviewed)}
@@ -616,17 +633,18 @@ def refresh(rerun, reviewed, ref, version_pairs=frozenset()):
         rerun_row = found.get((row.dataset, row.directory))
         if rerun_row is None:
             successor = next((other for other in new if other.dataset == row.dataset and other.display_name == row.display_name), None)
-            row = row._replace(note=joined(row.note, f'not on the live render ({ref})' + (
-                f'; {successor.directory} is live under the same name (an earlier version of it if that replaced the row)' if successor else '')))
+            row = remarked(row, 'not on the live render' + (
+                f'; {successor.directory} is live under the same name (an earlier version of it if that replaced the row)' if successor else ''))
             gone.append(row)
         else:
             if (rerun_row.added_to_leaderboard, rerun_row.commit) != (row.added_to_leaderboard, row.commit):
-                row = row._replace(note=joined(row.note, f'the rerun finds {rerun_row.added_to_leaderboard or "no date"} ({rerun_row.commit or rerun_row.match}) '
-                                                         f'instead of {row.added_to_leaderboard or "no date"} ({row.commit or row.match})'))
+                row = remarked(row, f'the rerun finds {rerun_row.added_to_leaderboard or "no date"} ({rerun_row.commit or rerun_row.match}) '
+                                    f'instead of {row.added_to_leaderboard or "no date"} ({row.commit or row.match})')
                 differing.append(row)
             if rerun_row.display_name != row.display_name:
-                row = row._replace(note=joined(row.note, f'renamed on the live render to {rerun_row.display_name!r}'))
-            new_flags = [flag for flag in collision_flags(row, live, version_pairs) if any(directory in flag for directory in new_directories)]
+                row = remarked(row, f'renamed on the live render to {rerun_row.display_name!r}')
+            new_flags = [flag for flag in collision_flags(row, live, version_pairs)
+                         if any(directory in flag for directory in new_directories) and flag not in row.collision]
             row = row._replace(collision=joined(row.collision, *new_flags))
         rows.append(row)
     new = [row._replace(collision='; '.join(collision_flags(row, live, version_pairs))) for row in new]
@@ -658,7 +676,7 @@ def main(website_repo, ref, output, reviewed):
     for dataset, launch_commit in extraction.launches.items():
         click.echo(f'  {dataset}: {describe(launch_commit)}')
     if reviewed:
-        refreshed = refresh(extraction.rows, read_csv(reviewed), describe(extraction.ref), extraction.version_pairs)
+        refreshed = refresh(extraction.rows, read_csv(reviewed), extraction.version_pairs)
         write_csv(refreshed.rows, output)
         click.echo(f'Refreshed {reviewed} against the live render {describe(extraction.ref)}: '
                    f'{len(refreshed.rows) - len(refreshed.new)} reviewed rows kept, {len(refreshed.new)} new, '

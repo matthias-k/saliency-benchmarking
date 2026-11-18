@@ -186,7 +186,8 @@ def index_page(links):
     return '<html><body>' + ''.join(f'<a href="{href}">{href}</a>' for href in links) + '</body></html>'
 
 
-MIT300_AT_LAUNCH = [(None, 'IttiKoch'), (None, 'DeepGaze II'), (None, 'Gold Standard (leave-one-subject-out)'), (None, 'Gold Standard')]
+MIT300_AT_LAUNCH = [(None, 'IttiKoch'), (None, 'DeepGaze II'), (None, 'Gold Standard (leave-one-subject-out)'), (None, 'Gold Standard'),
+                    (None, 'http://cseweb.ucsd.edu/~l6zhang/')]
 MIT300_FIRST_UNISAL = MIT300_AT_LAUNCH + [(None, 'UNISAL')]
 MIT300_2020 = MIT300_AT_LAUNCH + [(None, 'DeepGaze II E'), (None, 'Old Name'), (None, 'UNISAL')]
 MIT300_2021 = MIT300_AT_LAUNCH + [(None, 'DeepGaze IIE'), (None, 'Old Name'), (None, 'UNISAL')]
@@ -195,6 +196,7 @@ MIT300_WITH_COMMENTS = [
     ('submissions/initial/DeepGazeII', 'DeepGaze II'),
     ('submissions/initial/gold_crossvalidated', 'Gold Standard (leave-one-subject-out)'),
     ('submissions/initial/gold_standard', 'Gold Standard'),
+    ('submissions/SMILER/SUN_MIT', 'SUN'),
     ('submissions/2020-09-24_3-DRSE-MIT300', 'DeepGaze IIE'),
     ('submissions/2020-01-01_renamed', 'New Name'),
     ('submissions/2020-09-25_UNISAL', 'UNISAL'),
@@ -219,7 +221,9 @@ def website_repo(tmp_path_factory):
     that introduced the comments (with one genuinely new row), a row renamed and re-evaluated in that
     commit (Old Name), a later submission that shares its name with an older row (UNISAL), a row that
     left the page while a later submission of its name is live (Replaced), a row withdrawn without a
-    successor (Withdrawn), and two different models with the same abbreviation (DVA)."""
+    successor (Withdrawn), a row renamed by the benchmark team after the comments arrived whose former
+    name the script declares (SUN, the author's URL before), and two different models with the same
+    abbreviation (DVA)."""
     repo = tmp_path_factory.mktemp('website')
     git(repo, 'init', '-q')
     commits = {}
@@ -268,6 +272,10 @@ def test_every_live_row_gets_its_first_commit_and_match_method(website_repo):
     # the resubmission's directory is dated after the older UNISAL row, so its name cannot match it
     assert located('submissions/2024-02-15_UNISAL_optimal_rescaling') == ('MIT300', 'UNISAL', '2024-05-17', commits['live'], 'comment')
     assert located('submissions/SMILER_CAT2000/AIM_MIT') == ('CAT2000', 'AIM', '2024-05-17', commits['live'], 'launch')
+    # renamed by the benchmark team after the comments arrived: found at launch under its declared former name
+    assert located('submissions/SMILER/SUN_MIT') == ('MIT300', 'SUN', '2019-10-24', commits['mit300_launch'], 'launch')
+    assert rows['submissions/SMILER/SUN_MIT'].note == (f"earlier as 'http://cseweb.ucsd.edu/~l6zhang/' from 2019-10-24 ({commits['mit300_launch']}) "
+                                                       f"to 2021-03-30 ({commits['renamed']})")
 
 
 def test_rows_sharing_an_abbreviation_get_the_slug_of_their_whole_name(website_repo):
@@ -290,7 +298,8 @@ def test_vanished_name_cells_are_reported_and_linked_to_rows_with_the_same_compa
     repo, commits = website_repo
     result = extraction.extract(repo)
     vanished = {name.name: (name.first.date, name.last.date) for name in result.vanished['MIT300']}
-    assert vanished == {'DeepGaze II E': ('2020-10-14', '2020-10-14'), 'Old Name': ('2020-10-14', '2021-03-30')}
+    assert vanished == {'DeepGaze II E': ('2020-10-14', '2020-10-14'), 'Old Name': ('2020-10-14', '2021-03-30'),
+                        'http://cseweb.ucsd.edu/~l6zhang/': ('2019-10-24', '2021-03-30')}
     assert result.vanished['CAT2000'] == []
     deepgaze_iie = {row.directory: row for row in result.rows}['submissions/2020-09-24_3-DRSE-MIT300']
     assert "'DeepGaze II E'" in deepgaze_iie.note and '2020-10-14' in deepgaze_iie.note and commits['2020'] in deepgaze_iie.note
@@ -395,9 +404,6 @@ def test_a_name_known_to_be_shared_by_different_models_is_flagged_on_every_datas
 
 # --- refreshing a reviewed list -----------------------------------------------------------------
 
-REF = '2026-11-13 (00becd3)'
-
-
 def test_refresh_keeps_reviewed_rows_as_reviewed_and_appends_new_rows_marked():
     reviewed = [
         review_row('MIT300', 'submissions/SMILER/SUN_MIT', 'http://cseweb.ucsd.edu/~l6zhang/', 'sun')._replace(note='id chosen by hand'),
@@ -408,13 +414,13 @@ def test_refresh_keeps_reviewed_rows_as_reviewed_and_appends_new_rows_marked():
         review_row('MIT300', 'submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300', 'xSoyelNet-ML', 'xsoyelnet-ml'),
         review_row('CAT2000', 'submissions/2026-11-02_NeuMa-v1_CAT2000', 'NeuMa v1.2', 'neuma-v1-2'),
     ]
-    result = extraction.refresh(rerun, reviewed, REF)
+    result = extraction.refresh(rerun, reviewed)
     assert [row.directory for row in result.rows] == [
         'submissions/SMILER/SUN_MIT', 'submissions/2026-11-02_xSoyelNet-ML_MIT300',
         'submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300', 'submissions/2026-11-02_NeuMa-v1_CAT2000']
     sun, replaced, probabilistic, neuma = result.rows
     assert sun == reviewed[0]  # the review wins, nothing to remark
-    assert replaced.note == (f'not on the live render ({REF}); submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300 is live '
+    assert replaced.note == ('not on the live render; submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300 is live '
                              'under the same name (an earlier version of it if that replaced the row)')
     assert replaced.collision == ''
     assert (probabilistic.model_id, probabilistic.collision, probabilistic.note) == ('xsoyelnet-ml', '', 'new since the review')
@@ -422,6 +428,23 @@ def test_refresh_keeps_reviewed_rows_as_reviewed_and_appends_new_rows_marked():
     assert [row.directory for row in result.new] == [probabilistic.directory, neuma.directory]
     assert [row.directory for row in result.gone] == [replaced.directory]
     assert result.differing == []
+
+
+def test_refreshing_twice_changes_nothing_more():
+    reviewed = [
+        review_row('MIT300', 'submissions/2026-11-02_xSoyelNet-ML_MIT300', 'xSoyelNet-ML', 'xsoyelnet-ml'),
+        review_row('MIT300', 'submissions/2022-05-21_best_mit300_test', 'Ani', 'ani')._replace(added_to_leaderboard='2022-06-01', commit='1234abc'),
+        review_row('MIT300', 'submissions/2020-09-24_3-DRSE-MIT300', 'DeepGaze IIE', 'deepgaze-iie'),
+    ]
+    rerun = [
+        review_row('MIT300', 'submissions/2026-11-09_xSoyelNet-ML_probabilistic_MIT300', 'xSoyelNet-ML', 'xsoyelnet-ml'),
+        review_row('MIT300', 'submissions/2022-05-21_best_mit300_test', 'Ani', 'ani')._replace(added_to_leaderboard='', commit='', match='unmatched'),
+        review_row('MIT300', 'submissions/2020-09-24_3-DRSE-MIT300', 'DeepGaze IIE (probabilistic)', 'deepgaze-iie'),
+    ]
+    first = extraction.refresh(rerun, reviewed)
+    second = extraction.refresh(rerun, first.rows)
+    assert second.rows == first.rows
+    assert second.new == []
 
 
 def test_new_rows_inherit_the_reviewed_id_of_their_name_and_are_flagged_against_live_rows_only():
@@ -437,7 +460,7 @@ def test_new_rows_inherit_the_reviewed_id_of_their_name_and_are_flagged_against_
         review_row('CAT2000', 'submissions/2026-12-01_UNISAL_again', 'UNISAL', 'unisal'),
         review_row('CAT2000', 'submissions/2026-12-02_new_old', 'Old', 'old'),
     ]
-    rows = {row.directory: row for row in extraction.refresh(rerun, reviewed, REF).rows}
+    rows = {row.directory: row for row in extraction.refresh(rerun, reviewed).rows}
     assert rows['submissions/2026-11-02_NeuMa-v1_CAT2000'].model_id == 'neuma'
     assert rows['submissions/2026-11-02_NeuMa-v1_MIT300'] == reviewed[0]
     assert rows['submissions/2026-12-01_UNISAL_again'].collision == 'same id as submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling'
@@ -451,7 +474,7 @@ def test_a_reviewed_date_is_kept_when_the_rerun_finds_another_and_the_difference
     ani = review_row('MIT300', 'submissions/2022-05-21_best_mit300_test', 'Ani', 'ani')
     reviewed = [ani._replace(added_to_leaderboard='2022-06-01', commit='1234abc', match='unmatched', note='date from the mail')]
     rerun = [ani._replace(added_to_leaderboard='', commit='', match='unmatched')]
-    result = extraction.refresh(rerun, reviewed, REF)
+    result = extraction.refresh(rerun, reviewed)
     row, = result.rows
     assert (row.added_to_leaderboard, row.commit) == ('2022-06-01', '1234abc')
     assert row.note == 'date from the mail; the rerun finds no date (unmatched) instead of 2022-06-01 (1234abc)'
@@ -460,7 +483,7 @@ def test_a_reviewed_date_is_kept_when_the_rerun_finds_another_and_the_difference
 
 def test_a_row_renamed_on_the_live_render_keeps_its_reviewed_name_with_a_remark():
     row = review_row('MIT300', 'submissions/2020-09-24_3-DRSE-MIT300', 'DeepGaze IIE', 'deepgaze-iie')
-    refreshed, = extraction.refresh([row._replace(display_name='DeepGaze IIE (probabilistic)')], [row], REF).rows
+    refreshed, = extraction.refresh([row._replace(display_name='DeepGaze IIE (probabilistic)')], [row]).rows
     assert refreshed.display_name == 'DeepGaze IIE'
     assert refreshed.note == "renamed on the live render to 'DeepGaze IIE (probabilistic)'"
 
@@ -517,7 +540,7 @@ def test_command_refreshes_a_reviewed_csv_keeping_the_review(website_repo, tmp_p
     assert len(refreshed) == len(lines) + 1
     assert refreshed['submissions/initial/IttiKoch']['model_id'] == 'itti-koch'
     assert refreshed['submissions/2021-11-10_fresh']['note'] == 'new since the review'
-    assert refreshed['submissions/2020-02-02_gone']['note'] == f'reviewed; not on the live render (2024-05-17 ({commits["live"]}))'
+    assert refreshed['submissions/2020-02-02_gone']['note'] == 'reviewed; not on the live render'
     # the versions found by the rerun are not flagged against each other in the refreshed list either
     assert refreshed['submissions/2021-11-12_soon_replaced']['collision'] == '' and refreshed['submissions/2024-01-01_replacement']['collision'] == ''
     assert '1 new' in result.output and 'submissions/2021-11-10_fresh' in result.output and 'submissions/2020-02-02_gone' in result.output
