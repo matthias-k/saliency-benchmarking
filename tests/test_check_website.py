@@ -106,6 +106,13 @@ def write_page(directory, name, style='', body=''):
     (directory / f'{name}.html').write_text(PAGE.format(style=style, body=body))
 
 
+ROWS = '<table><thead><tr><th>Model</th></tr></thead><tbody>' + ''.join(
+    f'<tr id="row-{i}"><td>row {i}</td></tr>' for i in range(60)) + '</tbody></table>'
+# a sticky navbar, below it a sticky table header; anchor jumps land below the navbar
+STICKY = ('nav { position: sticky; top: 0; } html { scroll-padding-top: 50px; } table { border-collapse: collapse; } '
+          'th, td { padding: 0; } th { position: sticky; top: 50px; height: 40px; background: #eee; } td { height: 30px; }')
+
+
 @pytest.fixture(scope='module')
 def site(tmp_path_factory):
     directory = tmp_path_factory.mktemp('site')
@@ -114,6 +121,9 @@ def site(tmp_path_factory):
     write_page(directory, 'wide', body='<div style="width: 2000px">wide</div>')
     write_page(directory, 'under_navbar', style='nav { position: fixed; top: 0; width: 100%; }')
     write_page(directory, 'js_error', body='<script>undefinedFunction()</script>')
+    write_page(directory, 'row_anchors', style=STICKY + ' tbody tr { scroll-margin-top: 40px; }', body=ROWS)
+    write_page(directory, 'row_under_header', style=STICKY, body=ROWS)
+    write_page(directory, 'duplicate_ids', body='<p id="twice">a</p><p id="twice">b</p>')
     return directory
 
 
@@ -125,11 +135,17 @@ def test_clean_page_passes(site):
     assert problems_for(site, 'clean') == []
 
 
+def test_row_anchors_landing_below_the_sticky_header_pass(site):
+    assert problems_for(site, 'row_anchors') == []
+
+
 @pytest.mark.parametrize('name, reason', [
     ('external', 'example.com'),
     ('wide', 'horizontal'),
     ('under_navbar', 'navbar'),
     ('js_error', 'undefinedFunction'),
+    ('row_under_header', 'covered'),
+    ('duplicate_ids', 'duplicate id'),
 ])
 def test_broken_page_fails_with_page_and_reason(site, name, reason):
     problems = problems_for(site, name)

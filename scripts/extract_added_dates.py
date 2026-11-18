@@ -3,11 +3,13 @@
 
 One-off extraction for the website-provenance package (`docs/issues/website-provenance/spec.md`,
 "Extraction"): proposes `display.added_to_leaderboard` and `model.id` for every public row of the
-live render and writes a CSV for the user's review. Nothing under `submissions/` is touched.
+live render and writes a CSV for the user's review. Nothing under `submissions/` is touched until
+the reviewed CSV is applied (`--apply`, see below).
 
     python scripts/extract_added_dates.py                     # html/ at its pushed state
     python scripts/extract_added_dates.py html --ref HEAD -o review.csv
     python scripts/extract_added_dates.py --reviewed docs/issues/website-provenance/added_dates_review.csv
+    python scripts/extract_added_dates.py --reviewed docs/issues/website-provenance/added_dates_review.csv --apply
 
 Rules (spec "Extraction"):
 
@@ -41,10 +43,17 @@ Rules (spec "Extraction"):
   says so in the note), rows new on the live render are appended and marked, with the reviewed id
   of a reviewed row of the same name, and flagged against the live rows only. Run it before
   applying the list (ticket 04) and after every push in between; review the marked rows.
+* Apply (`--reviewed CSV --apply`): writes the reviewed id and date into every listed
+  `submissions/<dir>/config.yaml` by text insertion (`apply_review`: comments, key order and quoting
+  survive; every written config is checked to differ in exactly the two fields and to validate
+  against the schema). Refused while the list has rows still marked new, rows the live render has
+  that the list lacks, rows no longer live, or rows without date or id. Listed configs that are not
+  public are reported: versions of live rows get `public: true` by hand (`PUBLIC_AGAIN`).
 """
 import csv
 import re
 import subprocess
+import sys
 import unicodedata
 from collections import Counter
 from functools import lru_cache
@@ -54,8 +63,13 @@ from typing import List, NamedTuple, Optional, Tuple
 from urllib.parse import urlparse
 
 import click
+import schema
+import yaml
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from saliency_benchmarking.config import config_schema  # noqa: E402  (the apply mode validates every config it writes)
 # the results page of each dataset in the website repo (the pills in html/templates/_results.html)
 RESULTS_PAGE_BY_DATASET = {'MIT300': 'results.html', 'CAT2000': 'results_CAT2000.html', 'COCO-Freeview': 'results_COCO-Freeview.html'}
 
@@ -498,6 +512,9 @@ NOT_VERSIONS = {'submissions/2025-06-18_UNISAL_COCO-Freeview':
 
 PUBLIC_AGAIN = 'not public today: set public: true together with the one-row-per-id rule'
 
+# the note a refresh puts on rows the review has not seen; `--apply` refuses a list that still carries it
+NEW_SINCE_REVIEW = 'new since the review'
+
 
 def are_versions(directory, other_directory, version_pairs):
     return (directory, other_directory) in version_pairs or (other_directory, directory) in version_pairs
@@ -624,7 +641,7 @@ def refresh(rerun, reviewed, version_pairs=frozenset()):
     reviewed_keys = {(row.dataset, row.directory) for row in reviewed}
     found = {(row.dataset, row.directory): row for row in rerun}
     reviewed_ids = {row.display_name: row.model_id for row in reversed(reviewed)}
-    new = [row._replace(model_id=reviewed_ids.get(row.display_name, row.model_id), note=joined(row.note, 'new since the review'))
+    new = [row._replace(model_id=reviewed_ids.get(row.display_name, row.model_id), note=joined(row.note, NEW_SINCE_REVIEW))
            for row in rerun if (row.dataset, row.directory) not in reviewed_keys]
     live = [row for row in reviewed if (row.dataset, row.directory) in found] + new
     new_directories = {row.directory for row in new}
@@ -651,6 +668,133 @@ def refresh(rerun, reviewed, version_pairs=frozenset()):
     return Refresh(rows + new, new, gone, differing)
 
 
+# --- applying the reviewed list -----------------------------------------------------------------
+
+class ConfigTextError(ValueError):
+    """The config's text has no place for the field (the message says what is missing)."""
+
+
+def section_lines(lines, section):
+    """(header index, child indent, last body line index) of the block mapping `section:` in `lines`;
+    the body ends before the next column-0 key, trailing blank and comment lines excluded."""
+    header = next((i for i, line in enumerate(lines) if re.fullmatch(rf'{section}:\s*(#.*)?', line)), None)
+    if header is None:
+        raise ConfigTextError(f'no block section {section}:')
+    indent, last = None, header
+    for i in range(header + 1, len(lines)):
+        line = lines[i]
+        if line.strip() == '' or line.lstrip().startswith('#'):
+            continue
+        if not line[0].isspace():
+            break
+        indent = indent if indent is not None else len(line) - len(line.lstrip())
+        last = i
+    if indent is None:
+        raise ConfigTextError(f'section {section}: has no keys')
+    return header, indent, last
+
+
+def flow_section_end(lines, section):
+    """The index of the line closing the flow mapping `section: {...}`, or None if the section is not
+    written in flow style."""
+    header = next((i for i, line in enumerate(lines) if re.match(rf'{section}:\s*\{{', line)), None)
+    if header is None:
+        return None
+    for i in range(header, len(lines)):
+        if re.search(r'\}\s*(#.*)?$', lines[i]):
+            return i
+    raise ConfigTextError(f'flow section {section}: is not closed')
+
+
+def insert_into_section(text, section, key, value, after=None):
+    """`text` with `key: value` inserted into the mapping `section:` of a config. In a block mapping as
+    a line after the direct child `after` if given and present, else after the section's last line
+    (before trailing comment lines); in a flow mapping (`section: {...}`) as the last entry before the
+    closing brace. Nothing else changes: comments, key order and quoting survive."""
+    lines = text.split('\n')
+    flow_end = flow_section_end(lines, section)
+    if flow_end is not None:
+        line = lines[flow_end]
+        brace = line.rindex('}')
+        lines[flow_end] = f'{line[:brace]}, {key}: {value}{line[brace:]}'
+        return '\n'.join(lines)
+    header, indent, last = section_lines(lines, section)
+    position = last
+    if after is not None:
+        after_line = next((i for i in range(header + 1, last + 1) if re.match(rf'{" " * indent}{after}:(\s|$)', lines[i])), None)
+        if after_line is not None:
+            position = after_line
+    lines.insert(position + 1, ' ' * indent + f'{key}: {value}')
+    return '\n'.join(lines)
+
+
+def insert_fields(text, model_id=None, added_to_leaderboard=None):
+    """The config text with `model.id` (after the model name) and `display.added_to_leaderboard`
+    (quoted, at the end of the display section) inserted; a field given as None is left out."""
+    if model_id is not None:
+        text = insert_into_section(text, 'model', 'id', model_id, after='name')
+    if added_to_leaderboard is not None:
+        text = insert_into_section(text, 'display', 'added_to_leaderboard', f'"{added_to_leaderboard}"')
+    return text
+
+
+class ApplyReport(NamedTuple):
+    inserted: List[str]               # directories whose config got a field
+    unchanged: List[str]              # directories whose config already carried both values
+    not_public: List[Tuple[str, str]]  # (directory, note) of listed configs with public: false
+
+
+def apply_review(rows, root=REPO):
+    """Writes the reviewed `model_id` and `added_to_leaderboard` of every row into
+    `<root>/<directory>/config.yaml` by text insertion (`insert_fields`). A config already carrying a
+    value keeps it when it is the reviewed one and stops the run when it is another; every written
+    config is checked to differ from the old one in exactly the two fields and to validate against the
+    schema. Configs that are not public are reported with the row's note (versions of live rows get
+    `public: true` by hand, see `PUBLIC_AGAIN`)."""
+    report = ApplyReport([], [], [])
+    for row in rows:
+        path = Path(root) / row.directory / 'config.yaml'
+        text = path.read_text(encoding='utf-8')
+        config = yaml.safe_load(text)
+        present_values = {'model.id': (config.get('model') or {}).get('id'),
+                          'display.added_to_leaderboard': (config.get('display') or {}).get('added_to_leaderboard')}
+        reviewed_values = {'model.id': row.model_id, 'display.added_to_leaderboard': row.added_to_leaderboard}
+        for field in reviewed_values:
+            if present_values[field] is not None and str(present_values[field]) != reviewed_values[field]:
+                raise ConfigTextError(f'{row.directory}: {field} is {present_values[field]!r}, the review says {reviewed_values[field]!r}')
+        if not config.get('public'):
+            report.not_public.append((row.directory, row.note))
+        missing = {field: value for field, value in reviewed_values.items() if present_values[field] is None}
+        new_text = insert_fields(text, missing.get('model.id'), missing.get('display.added_to_leaderboard'))
+        new_config = yaml.safe_load(new_text)
+        expected = yaml.safe_load(text)
+        expected['model']['id'] = row.model_id
+        expected['display']['added_to_leaderboard'] = row.added_to_leaderboard
+        if new_config != expected:
+            raise ConfigTextError(f'{row.directory}: the insertion would change more than the two fields; left untouched')
+        try:
+            config_schema.validate(new_config)
+        except schema.SchemaError as error:
+            raise ConfigTextError(f'{row.directory}: {error}') from error
+        if not missing:
+            report.unchanged.append(row.directory)
+            continue
+        path.write_text(new_text, encoding='utf-8')
+        report.inserted.append(row.directory)
+    return report
+
+
+def apply_problems(reviewed_rows, refreshed):
+    """Why the reviewed list cannot be applied yet: rows still marked new, rows the live render has that
+    the list lacks, rows no longer live, rows without a date or an id. Empty when it can."""
+    problems = [f'{row.directory}: {row.note}' for row in reviewed_rows if NEW_SINCE_REVIEW in row.note]
+    problems += [f'{row.directory}: not in the list (refresh and review it first)' for row in refreshed.new]
+    problems += [f'{row.directory}: {row.note}' for row in refreshed.gone]
+    problems += [f'{row.directory}: no {field}' for row in reviewed_rows for field in ('added_to_leaderboard', 'model_id')
+                 if not getattr(row, field)]
+    return problems
+
+
 # --- command ------------------------------------------------------------------------------------
 
 DEFAULT_OUTPUT = REPO / 'docs' / 'issues' / 'website-provenance' / 'added_dates_review.csv'
@@ -669,12 +813,36 @@ def write_csv(rows, output):
 @click.option('-o', '--output', default=str(DEFAULT_OUTPUT), show_default=True, help='The review CSV to write.')
 @click.option('--reviewed', default=None, type=click.Path(exists=True, dir_okay=False),
               help='A review CSV under review: keep its rows as reviewed, append and mark the rows that went live since.')
-def main(website_repo, ref, output, reviewed):
+@click.option('--apply', 'apply', is_flag=True,
+              help='With --reviewed: write the reviewed ids and dates into the configs instead of refreshing the CSV '
+                   '(refused while the list has unreviewed or missing rows).')
+@click.option('--root', default=str(REPO), show_default=True, help='Directory the CSV\'s submissions/<dir> paths are relative to.')
+def main(website_repo, ref, output, reviewed, apply, root):
     """Reconstruct when every public leaderboard row went live and propose model ids (review CSV)."""
+    if apply and not reviewed:
+        raise click.UsageError('--apply needs --reviewed CSV')
     extraction = extract(website_repo, ref)
     click.echo('Launch per leaderboard (first commit with the page and a link to it):')
     for dataset, launch_commit in extraction.launches.items():
         click.echo(f'  {dataset}: {describe(launch_commit)}')
+    if apply:
+        reviewed_rows = read_csv(reviewed)
+        problems = apply_problems(reviewed_rows, refresh(extraction.rows, reviewed_rows, extraction.version_pairs))
+        if problems:
+            listed = '\n  '.join(problems)
+            raise click.ClickException(f'{reviewed} is not ready to apply (refresh with --reviewed, review the marked rows):\n  {listed}')
+        try:
+            report = apply_review(reviewed_rows, root)
+        except (ConfigTextError, yaml.YAMLError) as error:
+            raise click.ClickException(str(error)) from error
+        click.echo(f'model.id and display.added_to_leaderboard inserted into {len(report.inserted)} configs, '
+                   f'{len(report.unchanged)} carried them already')
+        for directory in report.inserted:
+            click.echo(f'  {directory}')
+        click.echo(f'Listed configs that are not public ({len(report.not_public)}; versions of live rows get public: true by hand):')
+        for directory, note in report.not_public:
+            click.echo(f'  {directory}: {note}')
+        return
     if reviewed:
         refreshed = refresh(extraction.rows, read_csv(reviewed), extraction.version_pairs)
         write_csv(refreshed.rows, output)

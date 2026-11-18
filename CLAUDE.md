@@ -156,9 +156,15 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
 1. In `config.yaml` set `public: true` and fill `display:` (`name`, `publication`, `code` as markdown
    links; `publication_date`, the model's first public date, preprint or paper, as a quoted `"YYYY-MM-DD"`,
    `"YYYY-MM"` or `"YYYY"`, together with `publication_date_source`, the URL it was taken from;
-   `added_to_leaderboard`, the day the row goes live, quoted `"YYYY-MM-DD"`) and `model.id` (a slug such as
-   `deepgaze-iie`, the same for one model on every dataset). The schema (`saliency_benchmarking/config.py`)
-   is strict: `website-data` validates every config and rejects unknown or renamed keys.
+   `added_to_leaderboard`, the day the row goes live, i.e. the day of the push, quoted `"YYYY-MM-DD"`, never
+   changed afterwards) and
+   `model.id` (a slug such as `deepgaze-iie`, the same for one model on every dataset; the website's row
+   anchor is `#<id>`). Both are required before `website-data`: it refuses a public submission with results
+   that lacks either, and two public submissions of one id and dataset with the same date. Per dataset and
+   id the public submission with the latest `added_to_leaderboard` is the row; a resubmission that replaces
+   a row keeps the id, and the replaced submission stays `public: true` as its version (kept in `data.json`,
+   not rendered). The schema (`saliency_benchmarking/config.py`) is strict: `website-data` validates every
+   config and rejects unknown or renamed keys.
 2. `./run_singularity_server.sh make update-website-data` (writes `html/data.json`) →
    `make check-website` (renders locally with the conda env, since `render.py` needs `staticjinja`,
    which is not in the container; then `scripts/check_website.py`, see its docstring, compares every

@@ -36,7 +36,7 @@ from saliency_benchmarking.evaluation import MIT300, MIT300Old, MIT1003, CAT2000
 from saliency_benchmarking.matlab_evaluation import MIT300Matlab, CAT2000Matlab
 from saliency_benchmarking.models import ModelFromArchive, SaliencyMapModelFromArchive, IgnoreColorChannelSaliencyMapModel
 from saliency_benchmarking.utils import iterate_submissions
-from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION, LEADERBOARD_DATASETS
+from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION, LEADERBOARD_DATASETS, WebsiteDataError, check_public_configs, rows_and_versions
 
 
 def import_from_string(name):
@@ -445,6 +445,9 @@ def _website_data(submissions_directory, only_public, dataset):
         data.append(row_data)
 
     metric_names = ['IG', 'AUC', 'sAUC', 'NSS', 'CC', 'KLDiv', 'SIM']
+    # per model id the latest public submission is the row, the earlier ones are its versions
+    data = rows_and_versions(data)
+
     default_metric_config = {'sortInitialOrder': 'desc'}
     metrics = {metric_name: dict(default_metric_config) for metric_name in metric_names}
     metrics['KLDiv']['sortInitialOrder'] = 'asc'
@@ -463,8 +466,16 @@ def _website_data(submissions_directory, only_public, dataset):
 @click.option('--only-public/--not-only-public', '-p', default=True)
 @click.option('-o', '--output', default='html/data.json')
 def website_data(submissions_directory, only_public, output):
-    for location in iterate_submissions(submissions_directory):
-        load_config(location)  # every config validates, public or not: the strict schema catches renamed and retired keys
+    # every config validates, public or not: the strict schema catches renamed and retired keys
+    configs = {location: load_config(location) for location in iterate_submissions(submissions_directory)}
+    # the submissions that become rows (public, on a leaderboard dataset, with results) carry model.id and
+    # added_to_leaderboard; versions have different days
+    leaderboard_candidates = {location: config for location, config in configs.items()
+                              if config['dataset'] in LEADERBOARD_DATASETS and check_previous_results(location, accept_results_after='2000')}
+    try:
+        check_public_configs(leaderboard_candidates)
+    except WebsiteDataError as error:
+        raise click.ClickException(str(error)) from error
 
     leaderboards = {}
     for dataset in LEADERBOARD_DATASETS:

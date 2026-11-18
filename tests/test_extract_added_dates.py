@@ -552,3 +552,192 @@ def test_a_reviewed_csv_with_other_columns_is_refused(website_repo, tmp_path):
     reviewed.write_text('dataset,directory,decision\nMIT300,submissions/initial/IttiKoch,keep\n')
     result = CliRunner().invoke(extraction.main, [str(repo), '--reviewed', str(reviewed), '--output', str(tmp_path / 'out.csv')])
     assert result.exit_code != 0 and 'columns' in result.output
+
+
+# --- applying the reviewed list -----------------------------------------------------------------
+
+BLOCK_CONFIG = """dataset: MIT300
+model:
+  filename: UNISAL.zip
+  name: UNISAL
+  probabilistic: true
+# comment: mail from Richard Droste from 2020-09-17
+public: True
+display:
+  name: "[UNISAL](https://github.com/rdroste/unisal)"
+  code: "[python (pytorch)](https://github.com/rdroste/unisal)"
+  publication: "R. Droste, J. Jiao, J.A. Noble: [Unified Image and Video Saliency Modeling. ECCV 2020](https://www.ecva.net/papers.php)"
+  evaluation_comment: maps from authors, for probabilistic predictions see appendix of arxiv paper.
+"""
+
+
+def inserted_lines(old, new):
+    """The lines of `new` that are not in `old`; asserts that every old line survives in order."""
+    old_lines, new_lines = old.splitlines(), new.splitlines()
+    assert [line for line in new_lines if line in old_lines] == old_lines
+    return [line for line in new_lines if line not in old_lines]
+
+
+def test_the_fields_are_inserted_as_lines_after_the_model_name_and_at_the_end_of_the_display_section():
+    new = extraction.insert_fields(BLOCK_CONFIG, 'unisal', '2020-10-14')
+    assert inserted_lines(BLOCK_CONFIG, new) == ['  id: unisal', '  added_to_leaderboard: "2020-10-14"']
+    assert new.index('  id: unisal') == new.index('  name: UNISAL\n') + len('  name: UNISAL\n')
+    assert new.endswith('appendix of arxiv paper.\n  added_to_leaderboard: "2020-10-14"\n')
+
+
+GOLD_CONFIG = """dataset: MIT300
+model:
+  filename: ''
+  model:
+    _type: saliency_benchmarking.models.gold_standard.get_gold_standard_model_from_directory
+    directory: 'experiments/experiment0004_MIT300_gold_standard/'
+  name: "Gold Standard (leave-one-subject-out)"
+  probabilistic: true
+  loss: IG
+public: true
+display:
+   name: "*Gold Standard (leave-one-subject-out)*"
+   publication: "*Gaussian kernel density estimate. Crossvalidated over subjects.
+     Leave-one-subject-out performance*"
+#  evaluation_comment:
+"""
+
+
+def test_insertion_follows_the_section_indent_skips_nested_mappings_and_stays_before_trailing_comments():
+    new = extraction.insert_fields(GOLD_CONFIG, 'gold-standard-leave-one-subject-out', '2019-10-24')
+    assert inserted_lines(GOLD_CONFIG, new) == ['  id: gold-standard-leave-one-subject-out', '   added_to_leaderboard: "2019-10-24"']
+    assert '  name: "Gold Standard (leave-one-subject-out)"\n  id: gold-standard-leave-one-subject-out\n' in new
+    assert new.endswith('Leave-one-subject-out performance*"\n   added_to_leaderboard: "2019-10-24"\n#  evaluation_comment:\n')
+
+
+FLOW_CONFIG = """dataset: MIT300
+display: {code: '[matlab](http://www.vision.caltech.edu/~harel/share/gbvs.zip)', evaluation_comment: 'maps
+    from [SMILER](https://github.com/tsotsoslab/smiler)', name: '[Graph-Based Visual
+    Saliency (GBVS)](http://www.vision.caltech.edu/~harel/share/gbvs.php)', publication: 'Jonathan
+    Harel, Christof Koch, Pietro Perona. [Graph-Based Visual Saliency [NIPS 2006]](http://www.klab.caltech.edu/~harel/share/gbvs.php)'}
+model: {filename: predictions, name: GBVS, probabilistic: false}
+public: true
+"""
+
+
+def test_flow_style_sections_get_the_fields_before_their_closing_brace():
+    new = extraction.insert_fields(FLOW_CONFIG, 'gbvs', '2019-10-24')
+    assert 'model: {filename: predictions, name: GBVS, probabilistic: false, id: gbvs}\n' in new
+    assert "gbvs.php)', added_to_leaderboard: \"2019-10-24\"}\nmodel:" in new
+    assert len(new.splitlines()) == len(FLOW_CONFIG.splitlines())
+
+
+def config_repo(tmp_path, configs):
+    """A repo root with `submissions/<dir>/config.yaml` for every {directory: text}."""
+    for directory, text in configs.items():
+        (tmp_path / directory).mkdir(parents=True)
+        (tmp_path / directory / 'config.yaml').write_text(text, encoding='utf-8')
+    return tmp_path
+
+
+def reviewed(directory, model_id, added, public_note=''):
+    """A reviewed CSV row for `directory` with the reviewed id and date."""
+    return extraction.ReviewRow(dataset='MIT300', directory=directory, display_name='x', added_to_leaderboard=added,
+                                commit='abc1234', match='comment', model_id=model_id, collision='', note=public_note)
+
+
+def test_apply_inserts_the_fields_into_every_listed_config_and_changes_nothing_on_a_second_run(tmp_path):
+    repo = config_repo(tmp_path, {'submissions/2020-09-25_UNISAL': BLOCK_CONFIG, 'submissions/SMILER/GBVS': FLOW_CONFIG})
+    rows = [reviewed('submissions/2020-09-25_UNISAL', 'unisal', '2020-10-14'), reviewed('submissions/SMILER/GBVS', 'gbvs', '2019-10-24')]
+    report = extraction.apply_review(rows, repo)
+    unisal = (repo / 'submissions/2020-09-25_UNISAL/config.yaml').read_text(encoding='utf-8')
+    assert inserted_lines(BLOCK_CONFIG, unisal) == ['  id: unisal', '  added_to_leaderboard: "2020-10-14"']
+    assert 'id: gbvs}' in (repo / 'submissions/SMILER/GBVS/config.yaml').read_text(encoding='utf-8')
+    assert report.inserted == ['submissions/2020-09-25_UNISAL', 'submissions/SMILER/GBVS']
+    assert report.unchanged == [] and report.not_public == []
+
+    again = extraction.apply_review(rows, repo)
+    assert (repo / 'submissions/2020-09-25_UNISAL/config.yaml').read_text(encoding='utf-8') == unisal
+    assert again.inserted == [] and again.unchanged == ['submissions/2020-09-25_UNISAL', 'submissions/SMILER/GBVS']
+
+
+def test_apply_refuses_a_config_that_carries_another_value_naming_the_directory(tmp_path):
+    repo = config_repo(tmp_path, {'submissions/2020-09-25_UNISAL': BLOCK_CONFIG.replace('  name: UNISAL\n', '  name: UNISAL\n  id: unisal-old\n')})
+    with pytest.raises(extraction.ConfigTextError) as excinfo:
+        extraction.apply_review([reviewed('submissions/2020-09-25_UNISAL', 'unisal', '2020-10-14')], repo)
+    assert 'submissions/2020-09-25_UNISAL' in str(excinfo.value) and 'unisal-old' in str(excinfo.value)
+    assert (repo / 'submissions/2020-09-25_UNISAL/config.yaml').read_text(encoding='utf-8').count('added_to_leaderboard') == 0
+
+
+def test_apply_refuses_a_reviewed_value_the_schema_rejects_and_writes_nothing(tmp_path):
+    repo = config_repo(tmp_path, {'submissions/2020-09-25_UNISAL': BLOCK_CONFIG})
+    with pytest.raises(extraction.ConfigTextError) as excinfo:
+        extraction.apply_review([reviewed('submissions/2020-09-25_UNISAL', 'unisal', '2020-13-01')], repo)
+    assert 'submissions/2020-09-25_UNISAL' in str(excinfo.value) and 'added_to_leaderboard' in str(excinfo.value)
+    assert (repo / 'submissions/2020-09-25_UNISAL/config.yaml').read_text(encoding='utf-8') == BLOCK_CONFIG
+
+
+def test_apply_lists_the_configs_that_are_not_public_with_their_note(tmp_path):
+    repo = config_repo(tmp_path, {'submissions/2019-11-07_UNISAL': BLOCK_CONFIG.replace('public: True', 'public: False')})
+    report = extraction.apply_review([reviewed('submissions/2019-11-07_UNISAL', 'unisal', '2020-08-17', extraction.PUBLIC_AGAIN)], repo)
+    assert report.inserted == ['submissions/2019-11-07_UNISAL']
+    assert report.not_public == [('submissions/2019-11-07_UNISAL', extraction.PUBLIC_AGAIN)]
+
+
+def reviewed_csv(website_repo, tmp_path, edit=lambda line: line):
+    """The extraction's CSV for the fixture repo after a review: every row dated, `edit` applied to each line."""
+    repo, _ = website_repo
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / 'reviewed.csv'
+    assert CliRunner().invoke(extraction.main, [str(repo), '--output', str(path)]).exit_code == 0
+    with open(path, newline='') as csv_file:
+        lines = list(csv.DictReader(csv_file))
+    for line in lines:
+        line['added_to_leaderboard'] = line['added_to_leaderboard'] or '2021-11-15'  # the unmatched row, dated by the review
+        edit(line)
+    with open(path, 'w', newline='') as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=list(lines[0]))
+        writer.writeheader()
+        writer.writerows(lines)
+    return path, lines
+
+
+def test_command_applies_a_reviewed_csv_to_the_configs_and_reports_them(website_repo, tmp_path):
+    repo, _ = website_repo
+    reviewed, lines = reviewed_csv(website_repo, tmp_path)
+    root = config_repo(tmp_path / 'root', {line['directory']: BLOCK_CONFIG for line in lines})
+    result = CliRunner().invoke(extraction.main, [str(repo), '--reviewed', str(reviewed), '--apply', '--root', str(root)])
+    assert result.exit_code == 0, result.output
+    for line in lines:
+        text = (root / line['directory'] / 'config.yaml').read_text(encoding='utf-8')
+        assert f'  id: {line["model_id"]}\n' in text and f'  added_to_leaderboard: "{line["added_to_leaderboard"]}"\n' in text
+    assert f'inserted into {len(lines)} configs' in result.output
+    assert not (tmp_path / 'reviewed.csv').read_text().count('new since the review')
+
+
+def mark_unreviewed(line):
+    if line['directory'] == 'submissions/initial/IttiKoch':
+        line['note'] = extraction.NEW_SINCE_REVIEW
+
+
+def undate(line):
+    line['added_to_leaderboard'] = ''
+
+
+def drop_first_row(lines):
+    return lines[1:]  # a live row the review never saw
+
+
+@pytest.mark.parametrize('edit_line, edit_lines, reason', [
+    (mark_unreviewed, None, extraction.NEW_SINCE_REVIEW),
+    (lambda line: line, drop_first_row, 'refresh'),
+    (undate, None, 'no added_to_leaderboard'),
+])
+def test_command_refuses_to_apply_a_list_that_is_not_reviewed_or_not_up_to_date(website_repo, tmp_path, edit_line, edit_lines, reason):
+    repo, _ = website_repo
+    reviewed, lines = reviewed_csv(website_repo, tmp_path / 'list', edit_line)
+    if edit_lines is not None:
+        with open(reviewed, 'w', newline='') as csv_file:
+            writer = csv.DictWriter(csv_file, fieldnames=list(lines[0]))
+            writer.writeheader()
+            writer.writerows(edit_lines(lines))
+    root = config_repo(tmp_path / 'root', {line['directory']: BLOCK_CONFIG for line in lines})
+    result = CliRunner().invoke(extraction.main, [str(repo), '--reviewed', str(reviewed), '--apply', '--root', str(root)])
+    assert result.exit_code != 0
+    assert reason in result.output and 'submissions/initial/IttiKoch' in result.output
+    assert all((root / line['directory'] / 'config.yaml').read_text(encoding='utf-8') == BLOCK_CONFIG for line in lines)

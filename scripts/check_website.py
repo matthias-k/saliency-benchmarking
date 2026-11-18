@@ -13,9 +13,11 @@ Two checks on every rendered page of the website repo (default `html/`):
   their `<!-- submissions/<dir> -->` comment, else by their first cell; cells compare by text and link targets. Every difference is
   printed as `page | table | row | column: old -> new` for review. Untracked pages fail too:
   `make push-website` commits with `git commit -a`, which skips them.
-* Browser, at each width (default 390 and 1440 px): no horizontal page scroll, nothing under the
-  navbar (on load and after jumping to an in-page anchor), no request leaving the site's origin,
-  no JS or console errors.
+* Browser, at each width (default 390 and 1440 px): no horizontal page scroll, no duplicate element
+  ids, nothing under the navbar on load, every jump target (in-page links, table rows with an id)
+  in view after the jump and after loading the page with the anchor in the URL (neither under the
+  navbar nor covered by a sticky table header), no request leaving the site's origin, no JS or
+  console errors.
 
 Exits non-zero if anything differs or fails; push only when every reported difference is deliberate.
 """
@@ -157,15 +159,11 @@ def table_differences(page, old_html, new_html):
 
 # --- browser checks ------------------------------------------------------------------------------
 
-LAYOUT_CHECKS = """() => {
+# JS helpers shared by the page checks: describe an element, is it visible, what hides a jump target
+JS_HELPERS = """
   const problems = [];
   const root = document.documentElement;
-  if (root.scrollWidth > root.clientWidth) {
-    problems.push(`horizontal page scroll (${root.scrollWidth} px content in ${root.clientWidth} px)`);
-  }
   const nav = document.querySelector('.site-nav, nav.navbar');
-  if (!nav) return problems;
-
   const describe = el => {
     const id = el.id ? '#' + el.id : '';
     const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\\s+/).join('.') : '';
@@ -177,6 +175,29 @@ LAYOUT_CHECKS = """() => {
     const style = getComputedStyle(el);
     return rect.width >= 2 && rect.height >= 2 && style.visibility !== 'hidden' && style.opacity !== '0';
   };
+  // why a jump target is not in view after the jump: under the navbar, or covered by something else
+  // (a sticky table header); nothing when the page cannot scroll any further
+  const whyHidden = target => {
+    const atBottom = window.scrollY + window.innerHeight >= root.scrollHeight - 1;
+    if (atBottom) return null;
+    const rect = target.getBoundingClientRect();
+    if (nav && rect.top < nav.getBoundingClientRect().bottom - 1) return 'under the navbar';
+    const x = Math.min(Math.max(rect.left + 2, 0), window.innerWidth - 1);
+    const y = Math.min(Math.max(rect.top + 2, 0), window.innerHeight - 1);
+    const onTop = document.elementFromPoint(x, y);
+    if (onTop && onTop !== target && !target.contains(onTop)) return `covered by ${describe(onTop)}`;
+    return null;
+  };
+"""
+
+LAYOUT_CHECKS = """() => {""" + JS_HELPERS + """
+  if (root.scrollWidth > root.clientWidth) {
+    problems.push(`horizontal page scroll (${root.scrollWidth} px content in ${root.clientWidth} px)`);
+  }
+  const seen = new Map();
+  for (const el of document.querySelectorAll('[id]')) seen.set(el.id, (seen.get(el.id) || 0) + 1);
+  for (const [id, count] of seen) if (count > 1) problems.push(`duplicate id #${id} (${count} elements)`);
+  if (!nav) return problems;
 
   window.scrollTo(0, 0);
   const navBottom = nav.getBoundingClientRect().bottom;
@@ -189,21 +210,31 @@ LAYOUT_CHECKS = """() => {
     }
   }
 
+  // jump targets: what in-page links point to, and every table row with an id (the leaderboard rows)
   const targets = new Set();
   for (const link of document.querySelectorAll('a[href^="#"]')) {
     const id = decodeURIComponent(link.getAttribute('href').slice(1));
     const target = id && document.getElementById(id);
     if (target && visible(target) && !nav.contains(target)) targets.add(target);
   }
+  for (const row of document.querySelectorAll('table tr[id]')) if (visible(row)) targets.add(row);
   for (const target of targets) {
     target.scrollIntoView();
-    const atBottom = window.scrollY + window.innerHeight >= root.scrollHeight - 1;
-    const top = target.getBoundingClientRect().top;
-    if (top < nav.getBoundingClientRect().bottom - 1 && !atBottom) {
-      problems.push(`under the navbar after jumping to #${target.id}: ${describe(target)}`);
-    }
+    const why = whyHidden(target);
+    if (why) problems.push(`${why} after jumping to #${target.id}: ${describe(target)}`);
   }
   window.scrollTo(0, 0);
+  return problems;
+}"""
+
+ROW_IDS = """() => [...document.querySelectorAll('table tr[id]')].map(row => row.id)"""
+
+# the page was loaded with #<id> in the URL: the row must be in view (its page's scripts may have sorted the table)
+ANCHOR_LANDING = """id => {""" + JS_HELPERS + """
+  const target = document.getElementById(id);
+  if (!target) return [`no element #${id}`];
+  const why = whyHidden(target);
+  if (why) problems.push(`${why} after loading the page with #${id}: ${describe(target)}`);
   return problems;
 }"""
 
@@ -215,7 +246,6 @@ def is_same_origin(url, base_url):
 def check_page(browser, base_url, page_name, width):
     """Problems of one page at one viewport width."""
     problems = []
-    page = browser.new_page(viewport={'width': width, 'height': 900})
 
     def block_external_requests(route):
         url = route.request.url
@@ -230,15 +260,30 @@ def check_page(browser, base_url, page_name, width):
         if message.type == 'error':
             problems.append(f'console error: {message.text}' + (f' ({location})' if location else ''))
 
-    page.route('**/*', block_external_requests)
-    page.on('pageerror', lambda error: problems.append(f'JS error: {error}'))
-    page.on('console', console)
-    response = page.goto(f'{base_url}/{page_name}', wait_until='networkidle')
-    if response is None or not response.ok:
-        problems.append(f'page not served: {response.status if response else "no response"}')
-    else:
+    def open_page(url):
+        """A fresh tab at `url` (external requests blocked, errors collected); None if it was not served."""
+        page = browser.new_page(viewport={'width': width, 'height': 900})
+        page.route('**/*', block_external_requests)
+        page.on('pageerror', lambda error: problems.append(f'JS error: {error}'))
+        page.on('console', console)
+        response = page.goto(url, wait_until='networkidle')
+        if response is None or not response.ok:
+            problems.append(f'page not served: {response.status if response else "no response"}')
+            page.close()
+            return None
+        return page
+
+    page = open_page(f'{base_url}/{page_name}')
+    if page is not None:
         problems.extend(page.evaluate(LAYOUT_CHECKS))
-    page.close()
+        row_ids = page.evaluate(ROW_IDS)
+        page.close()
+        # a link from elsewhere to a row: the page loads with the anchor (first and last row of each table)
+        for row_id in sorted({row_ids[0], row_ids[-1]}) if row_ids else []:
+            anchored = open_page(f'{base_url}/{page_name}#{row_id}')
+            if anchored is not None:
+                problems.extend(anchored.evaluate(ANCHOR_LANDING, row_id))
+                anchored.close()
     return [f'{page_name} @ {width} px: {problem}' for problem in problems]
 
 
