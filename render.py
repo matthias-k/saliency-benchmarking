@@ -5,13 +5,20 @@ from jinja2 import Environment, Markup
 import markdown
 from staticjinja import Site
 
+from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION
+
+SITE_NAME = 'MIT/Tübingen Saliency Benchmark'
+
 if __name__ == '__main__':
     data = json.load(open('html/data.json'))
+    if data.get('schema_version') != DATA_SCHEMA_VERSION:
+        raise SystemExit(f"html/data.json has schema_version {data.get('schema_version')!r}, expected {DATA_SCHEMA_VERSION}: run `make update-website-data`")
+    leaderboards = data['leaderboards']
     contexts = [
-        ('index.html', {'leaderboards': data}),
-        ('results.html', data['MIT300']),
-        ('results_CAT2000.html', data['CAT2000']),
-        ('results_COCO-Freeview.html', data['COCO-Freeview']),
+        ('index.html', {'leaderboards': leaderboards}),
+        ('results.html', leaderboards['MIT300']),
+        ('results_CAT2000.html', leaderboards['CAT2000']),
+        ('results_COCO-Freeview.html', leaderboards['COCO-Freeview']),
     ]
 
 
@@ -33,7 +40,7 @@ if __name__ == '__main__':
         outpath='./html',
         contexts=contexts,
 	filters=filters,
-        env_globals={'generated': datetime.now().strftime('%Y-%m-%d')},
+        env_globals={'generated': datetime.now().strftime('%Y-%m-%d'), 'site_name': SITE_NAME},
         env_kwargs={
             'trim_blocks': True,
 	    'lstrip_blocks': True,

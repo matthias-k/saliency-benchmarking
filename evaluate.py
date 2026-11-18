@@ -7,7 +7,7 @@
 # E402: import not at top
 # E501: line too long
 
-from datetime import datetime
+from datetime import datetime, timezone
 import email
 import email.policy
 from glob import glob
@@ -36,6 +36,7 @@ from saliency_benchmarking.evaluation import MIT300, MIT300Old, MIT1003, CAT2000
 from saliency_benchmarking.matlab_evaluation import MIT300Matlab, CAT2000Matlab
 from saliency_benchmarking.models import ModelFromArchive, SaliencyMapModelFromArchive, IgnoreColorChannelSaliencyMapModel
 from saliency_benchmarking.utils import iterate_submissions
+from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION, LEADERBOARD_DATASETS
 
 
 def import_from_string(name):
@@ -465,9 +466,16 @@ def website_data(submissions_directory, only_public, output):
     for location in iterate_submissions(submissions_directory):
         load_config(location)  # every config validates, public or not: the strict schema catches renamed and retired keys
 
-    website_data = {}
-    for dataset in ['MIT300', 'CAT2000', 'COCO-Freeview']:
-        website_data[dataset] = _website_data(submissions_directory, only_public, dataset)
+    leaderboards = {}
+    for dataset in LEADERBOARD_DATASETS:
+        leaderboards[dataset] = _website_data(submissions_directory, only_public, dataset)
+
+    website_data = {
+        'schema_version': DATA_SCHEMA_VERSION,
+        'generated': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+        'leaderboards': leaderboards,
+        'changelog': [],  # benchmark events (launches, added and updated models, hand-written notes), not filled yet
+    }
 
     with open(output, 'w') as output_file:
         json.dump(website_data, output_file)
