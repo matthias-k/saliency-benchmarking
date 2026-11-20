@@ -193,26 +193,21 @@ def changelog_months(changelog, leaderboards):
     """The changelog grouped for rendering: months newest first, each with `month` (`YYYY-MM`), `title`
     ("November 2026"), `notes` (the hand-written entries with their `day`, None where only the month
     is known), `launches` (per leaderboard its `dataset`, `href` and `models`) and `lines` (one per
-    group of `datasets` with the `added` and `updated` models; a model added or updated on one day
-    on several datasets is one line for those datasets). A model is its `id`, its `name` (text) and
-    its `rows` (`dataset` and `href` of its row on each of the line's datasets)."""
+    leaderboard with events in that month, in leaderboard order: its `dataset`, `href` and its `added`
+    and `updated` models, newest first). A model is its `id`, its `name` (text) and the `href` of its
+    row on that leaderboard."""
     rows_by_dataset_and_id = {(dataset, model_id_of(row)): row for dataset, leaderboard in leaderboards.items() for row in leaderboard['rows']}
 
-    def linked_model(model_id, datasets):
-        name = plain_name(rows_by_dataset_and_id[(datasets[0], model_id)])
-        return {'id': model_id, 'name': name, 'rows': [{'dataset': dataset, 'href': f'{LEADERBOARD_PAGES[dataset]}#{model_id}'} for dataset in datasets]}
+    def linked_model(dataset, model_id):
+        return {'id': model_id, 'name': plain_name(rows_by_dataset_and_id[(dataset, model_id)]), 'href': f'{LEADERBOARD_PAGES[dataset]}#{model_id}'}
 
     def lines(model_events):
-        """One line per group of datasets: the datasets on which one model had one kind of event on one day."""
-        datasets_by_event = {}  # (date, kind, id) -> datasets, in leaderboard order
+        """One line per leaderboard with events, in leaderboard order; the events keep their order, newest first."""
+        lines_by_dataset = {}
         for entry in model_events:
-            datasets_by_event.setdefault((entry['date'], entry['kind'], entry['model']), []).append(entry['dataset'])
-        lines_by_datasets = {}
-        for (date, kind, model_id), datasets in datasets_by_event.items():
-            datasets = sorted(datasets, key=LEADERBOARD_DATASETS.index)
-            line = lines_by_datasets.setdefault(tuple(datasets), {'datasets': datasets, 'added': [], 'updated': []})
-            line[kind].append(linked_model(model_id, datasets))
-        return [lines_by_datasets[datasets] for datasets in sorted(lines_by_datasets, key=lambda datasets: [LEADERBOARD_DATASETS.index(dataset) for dataset in datasets])]
+            line = lines_by_dataset.setdefault(entry['dataset'], {'dataset': entry['dataset'], 'href': LEADERBOARD_PAGES[entry['dataset']], 'added': [], 'updated': []})
+            line[entry['kind']].append(linked_model(entry['dataset'], entry['model']))
+        return [lines_by_dataset[dataset] for dataset in sorted(lines_by_dataset, key=LEADERBOARD_DATASETS.index)]
 
     entries_by_month = {}  # in changelog order: newest month first, the entries of a month newest first
     for entry in changelog:
@@ -226,7 +221,7 @@ def changelog_months(changelog, leaderboards):
             'title': month_title(month),
             'notes': [{'date': note['date'], 'day': day_label(note['date']), 'scope': note['scope'], 'dataset': note['dataset'], 'text': note['text']} for note in notes],
             'launches': [{'dataset': launch['dataset'], 'href': LEADERBOARD_PAGES[launch['dataset']],
-                          'models': [linked_model(model_id, [launch['dataset']]) for model_id in launch['models']]} for launch in launches],
+                          'models': [linked_model(launch['dataset'], model_id) for model_id in launch['models']]} for launch in launches],
             'lines': lines([entry for entry in entries if entry['kind'] in ('added', 'updated')]),
         })
     return months

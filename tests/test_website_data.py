@@ -192,7 +192,7 @@ def test_the_changelog_check_passes_on_the_generated_events_and_names_a_row_that
     assert 'centerbias' in str(excinfo.value)
 
 
-def test_changelog_months_are_newest_first_with_notes_launches_and_one_line_per_dataset_merging_same_day_entries_of_one_id():
+def test_changelog_months_are_newest_first_with_notes_launches_and_one_line_per_dataset_linking_each_model_to_its_row():
     leaderboards_by_dataset = leaderboards(
         MIT300=[
             row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24', display_name='[IttiKoch](http://www.saliencytoolbox.net/)'),
@@ -217,26 +217,38 @@ def test_changelog_months_are_newest_first_with_notes_launches_and_one_line_per_
     november = months[0]
     assert november['notes'] == [{'date': '2026-11-13', 'day': '13 November', 'scope': 'dataset', 'dataset': 'CAT2000', 'text': 'A note'}]
     assert november['launches'] == []
-    deepgaze = {'id': 'deepgaze-iie', 'name': 'DeepGaze IIE', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#deepgaze-iie'}]}
-    xsoyelnet = {'id': 'xsoyelnet-ml', 'name': 'xSoyelNet-ML', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#xsoyelnet-ml'},
-                                                                        {'dataset': 'CAT2000', 'href': '/results_CAT2000.html#xsoyelnet-ml'}]}
+    deepgaze = {'id': 'deepgaze-iie', 'name': 'DeepGaze IIE', 'href': '/results.html#deepgaze-iie'}
+    xsoyelnet_on_mit300 = {'id': 'xsoyelnet-ml', 'name': 'xSoyelNet-ML', 'href': '/results.html#xsoyelnet-ml'}
+    xsoyelnet_on_cat2000 = {'id': 'xsoyelnet-ml', 'name': 'xSoyelNet-ML', 'href': '/results_CAT2000.html#xsoyelnet-ml'}
+    # one line per leaderboard, in leaderboard order; a model added and updated in one month appears in both lists
     assert november['lines'] == [
-        {'datasets': ['MIT300'], 'added': [deepgaze], 'updated': []},
-        {'datasets': ['MIT300', 'CAT2000'], 'added': [xsoyelnet], 'updated': [xsoyelnet]},
+        {'dataset': 'MIT300', 'href': '/results.html', 'added': [deepgaze, xsoyelnet_on_mit300], 'updated': [xsoyelnet_on_mit300]},
+        {'dataset': 'CAT2000', 'href': '/results_CAT2000.html', 'added': [xsoyelnet_on_cat2000], 'updated': [xsoyelnet_on_cat2000]},
     ]
 
     assert months[1]['launches'] == [{'dataset': 'CAT2000', 'href': '/results_CAT2000.html',
-                                      'models': [{'id': 'ssr', 'name': 'SSR', 'rows': [{'dataset': 'CAT2000', 'href': '/results_CAT2000.html#ssr'}]}]}]
+                                      'models': [{'id': 'ssr', 'name': 'SSR', 'href': '/results_CAT2000.html#ssr'}]}]
     assert months[1]['lines'] == []
 
-    unisal = {'id': 'unisal', 'name': 'UNISAL', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#unisal'}]}
-    assert months[2]['lines'] == [{'datasets': ['MIT300'], 'added': [], 'updated': [unisal]}]
-    assert months[3]['lines'] == [{'datasets': ['MIT300'], 'added': [unisal], 'updated': []}]
+    unisal = {'id': 'unisal', 'name': 'UNISAL', 'href': '/results.html#unisal'}
+    assert months[2]['lines'] == [{'dataset': 'MIT300', 'href': '/results.html', 'added': [], 'updated': [unisal]}]
+    assert months[3]['lines'] == [{'dataset': 'MIT300', 'href': '/results.html', 'added': [unisal], 'updated': []}]
 
     october_2019 = months[4]
     assert october_2019['notes'] == [{'date': '2019-10-24', 'day': '24 October', 'scope': 'all', 'dataset': None, 'text': 'Launch of the benchmark'}]
     assert october_2019['launches'] == [{'dataset': 'MIT300', 'href': '/results.html',
-                                         'models': [{'id': 'ittikoch', 'name': 'IttiKoch', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#ittikoch'}]}]}]
+                                         'models': [{'id': 'ittikoch', 'name': 'IttiKoch', 'href': '/results.html#ittikoch'}]}]
+
+
+def test_the_models_of_a_month_are_listed_newest_first_within_a_line():
+    leaderboards_by_dataset = leaderboards(MIT300=[
+        row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24'),
+        row('submissions/2026-11-01_A', model_id='a', added='2026-11-03'),
+        row('submissions/2026-11-01_B', model_id='b', added='2026-11-11'),
+        row('submissions/2026-11-01_C', model_id='c', added='2026-11-03'),
+    ])
+    months = changelog_months(merged_changelog([], generated_changelog_events(leaderboards_by_dataset)), leaderboards_by_dataset)
+    assert [model['id'] for model in months[0]['lines'][0]['added']] == ['b', 'a', 'c']
 
 
 def test_a_note_known_only_to_the_month_has_no_day():
