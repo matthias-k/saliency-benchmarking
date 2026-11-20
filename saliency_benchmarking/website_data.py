@@ -15,15 +15,20 @@ class WebsiteDataError(ValueError):
     """A public submission the website cannot be built from; the message names the directory."""
 
 
-def check_public_configs(configs):
-    """Every public submission among `configs` ({directory: validated config}, the submissions that
-    can become rows) carries `display.added_to_leaderboard` and `model.id`, and no two public
-    submissions of one id on one dataset went live on the same day (with different days they are
-    versions of one row)."""
+def check_public_configs(configs, directories_with_results):
+    """Every public submission among `configs` ({directory: validated config}) is on a leaderboard
+    dataset, has results (`directories_with_results`: the directories with a result file), and
+    carries `display.added_to_leaderboard` and `model.id`; no two public submissions of one id on
+    one dataset went live on the same day (with different days they are versions of one row).
+    Fails loud: a public submission the website cannot show is an error, not a row to skip."""
     directory_by_row_key = {}  # (dataset, id, added) -> directory
     for directory, config in sorted(configs.items()):
         if not config['public']:
             continue
+        if config['dataset'] not in LEADERBOARD_DATASETS:
+            raise WebsiteDataError(f'{directory}: public, but {config["dataset"]} has no leaderboard')
+        if directory not in directories_with_results:
+            raise WebsiteDataError(f'{directory}: a public submission needs results (no results/*.csv): evaluate it or set public: false')
         added_to_leaderboard = config['display']['added_to_leaderboard']
         model_id = config['model']['id']
         if added_to_leaderboard is None:

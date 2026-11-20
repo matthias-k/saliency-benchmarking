@@ -159,8 +159,9 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
    `added_to_leaderboard`, the day the row goes live, i.e. the day of the push, quoted `"YYYY-MM-DD"`, never
    changed afterwards) and
    `model.id` (a slug such as `deepgaze-iie`, the same for one model on every dataset; the website's row
-   anchor is `#<id>`). Both are required before `website-data`: it refuses a public submission with results
-   that lacks either, and two public submissions of one id and dataset with the same date. Per dataset and
+   anchor is `#<id>`). Both are required before `website-data`: it refuses a public submission without
+   results, one that lacks either field, and two public submissions of one id and dataset with the same
+   date (a public submission is always a row: fail loud rather than skip it silently). Per dataset and
    id the public submission with the latest `added_to_leaderboard` is the row; a resubmission that replaces
    a row keeps the id, and the replaced submission stays `public: true` as its version (kept in `data.json`,
    not rendered). The schema (`saliency_benchmarking/config.py`) is strict: `website-data` validates every

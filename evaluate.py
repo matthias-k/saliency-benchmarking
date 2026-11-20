@@ -468,12 +468,10 @@ def _website_data(submissions_directory, only_public, dataset):
 def website_data(submissions_directory, only_public, output):
     # every config validates, public or not: the strict schema catches renamed and retired keys
     configs = {location: load_config(location) for location in iterate_submissions(submissions_directory)}
-    # the submissions that become rows (public, on a leaderboard dataset, with results) carry model.id and
-    # added_to_leaderboard; versions have different days
-    leaderboard_candidates = {location: config for location, config in configs.items()
-                              if config['dataset'] in LEADERBOARD_DATASETS and check_previous_results(location, accept_results_after='2000')}
+    # every public submission is a row: a leaderboard dataset, results, model.id and added_to_leaderboard; versions have different days
+    directories_with_results = {location for location in configs if check_previous_results(location, accept_results_after='2000')}
     try:
-        check_public_configs(leaderboard_candidates)
+        check_public_configs(configs, directories_with_results)
     except WebsiteDataError as error:
         raise click.ClickException(str(error)) from error
 
