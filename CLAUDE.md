@@ -18,6 +18,10 @@ External researchers submit model predictions on the test sets; we evaluate them
   `git add .`; stage only the files (or hunks) you changed yourself.
 * `mail.ini` (repo root, git-ignored, chmod 600) holds the mailbox credentials. Never read, print,
   copy or commit it; only `scripts/mail.py` uses it.
+* Validation fails loud. A check that trips over existing data (e.g. `website-data` on a public
+  submission without results) gets the data fixed, not the rule narrowed to skip the exceptions. Before
+  enforcing a new rule, dry-run it over the real data and list the exceptions to the user, each with a
+  proposed fix.
 
 ## Layout
 
@@ -161,7 +165,7 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
    `model.id` (a slug such as `deepgaze-iie`, the same for one model on every dataset; the website's row
    anchor is `#<id>`). Both are required before `website-data`: it refuses a public submission without
    results, one that lacks either field, and two public submissions of one id and dataset with the same
-   date (a public submission is always a row: fail loud rather than skip it silently). Per dataset and
+   date (a public submission is always a row). Per dataset and
    id the public submission with the latest `added_to_leaderboard` is the row; a resubmission that replaces
    a row keeps the id, and the replaced submission stays `public: true` as its version (kept in `data.json`,
    not rendered). The schema (`saliency_benchmarking/config.py`) is strict: `website-data` validates every
