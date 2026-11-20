@@ -194,8 +194,8 @@ def changelog_months(changelog, leaderboards):
     ("November 2026"), `notes` (the hand-written entries with their `day`, None where only the month
     is known), `launches` (per leaderboard its `dataset`, `href` and `models`) and `lines` (one per
     leaderboard with events in that month, in leaderboard order: its `dataset`, `href` and its `added`
-    and `updated` models, newest first). A model is its `id`, its `name` (text) and the `href` of its
-    row on that leaderboard."""
+    and `updated` models, newest first; a model added and updated within the month is listed as added
+    only). A model is its `id`, its `name` (text) and the `href` of its row on that leaderboard."""
     rows_by_dataset_and_id = {(dataset, model_id_of(row)): row for dataset, leaderboard in leaderboards.items() for row in leaderboard['rows']}
 
     def linked_model(dataset, model_id):
@@ -207,6 +207,10 @@ def changelog_months(changelog, leaderboards):
         for entry in model_events:
             line = lines_by_dataset.setdefault(entry['dataset'], {'dataset': entry['dataset'], 'href': LEADERBOARD_PAGES[entry['dataset']], 'added': [], 'updated': []})
             line[entry['kind']].append(linked_model(entry['dataset'], entry['model']))
+        for line in lines_by_dataset.values():
+            # a model that arrived and was revised within the month is one new model (user, 2026-11-20)
+            added_ids = {model['id'] for model in line['added']}
+            line['updated'] = [model for model in line['updated'] if model['id'] not in added_ids]
         return [lines_by_dataset[dataset] for dataset in sorted(lines_by_dataset, key=LEADERBOARD_DATASETS.index)]
 
     entries_by_month = {}  # in changelog order: newest month first, the entries of a month newest first

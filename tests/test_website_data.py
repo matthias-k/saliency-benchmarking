@@ -220,10 +220,10 @@ def test_changelog_months_are_newest_first_with_notes_launches_and_one_line_per_
     deepgaze = {'id': 'deepgaze-iie', 'name': 'DeepGaze IIE', 'href': '/results.html#deepgaze-iie'}
     xsoyelnet_on_mit300 = {'id': 'xsoyelnet-ml', 'name': 'xSoyelNet-ML', 'href': '/results.html#xsoyelnet-ml'}
     xsoyelnet_on_cat2000 = {'id': 'xsoyelnet-ml', 'name': 'xSoyelNet-ML', 'href': '/results_CAT2000.html#xsoyelnet-ml'}
-    # one line per leaderboard, in leaderboard order; a model added and updated in one month appears in both lists
+    # one line per leaderboard, in leaderboard order; a model added and updated in one month is listed as added only
     assert november['lines'] == [
-        {'dataset': 'MIT300', 'href': '/results.html', 'added': [deepgaze, xsoyelnet_on_mit300], 'updated': [xsoyelnet_on_mit300]},
-        {'dataset': 'CAT2000', 'href': '/results_CAT2000.html', 'added': [xsoyelnet_on_cat2000], 'updated': [xsoyelnet_on_cat2000]},
+        {'dataset': 'MIT300', 'href': '/results.html', 'added': [deepgaze, xsoyelnet_on_mit300], 'updated': []},
+        {'dataset': 'CAT2000', 'href': '/results_CAT2000.html', 'added': [xsoyelnet_on_cat2000], 'updated': []},
     ]
 
     assert months[1]['launches'] == [{'dataset': 'CAT2000', 'href': '/results_CAT2000.html',
@@ -238,6 +238,20 @@ def test_changelog_months_are_newest_first_with_notes_launches_and_one_line_per_
     assert october_2019['notes'] == [{'date': '2019-10-24', 'day': '24 October', 'scope': 'all', 'dataset': None, 'text': 'Launch of the benchmark'}]
     assert october_2019['launches'] == [{'dataset': 'MIT300', 'href': '/results.html',
                                          'models': [{'id': 'ittikoch', 'name': 'IttiKoch', 'href': '/results.html#ittikoch'}]}]
+
+
+def test_a_model_added_and_updated_in_one_month_is_listed_as_added_only_and_a_later_update_as_updated():
+    leaderboards_by_dataset = leaderboards(MIT300=[
+        row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24'),
+        row('submissions/2026-11-01_A', model_id='a', added='2026-11-02'),
+        row('submissions/2026-11-10_A', model_id='a', added='2026-11-13'),
+        row('submissions/2026-10-01_B', model_id='b', added='2026-10-05'),
+        row('submissions/2026-11-10_B', model_id='b', added='2026-11-13'),
+    ])
+    months = changelog_months(merged_changelog([], generated_changelog_events(leaderboards_by_dataset)), leaderboards_by_dataset)
+    november, october = months[0], months[1]
+    assert [[model['id'] for model in november['lines'][0][kind]] for kind in ('added', 'updated')] == [['a'], ['b']]
+    assert [[model['id'] for model in october['lines'][0][kind]] for kind in ('added', 'updated')] == [['b'], []]
 
 
 def test_the_models_of_a_month_are_listed_newest_first_within_a_line():
