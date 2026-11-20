@@ -16,8 +16,9 @@ Two checks on every rendered page of the website repo (default `html/`):
 * Browser, at each width (default 390 and 1440 px): no horizontal page scroll, no duplicate element
   ids, nothing under the navbar on load, every jump target (in-page links, table rows with an id)
   in view after the jump and after loading the page with the anchor in the URL (neither under the
-  navbar nor covered by a sticky table header), no request leaving the site's origin, no JS or
-  console errors.
+  navbar nor covered by a sticky table header), every link to an anchor on another page of the
+  site (the changelog's links to leaderboard rows) landing likewise on an existing target, no
+  request leaving the site's origin, no JS or console errors.
 
 Exits non-zero if anything differs or fails; push only when every reported difference is deliberate.
 """
@@ -229,6 +230,12 @@ LAYOUT_CHECKS = """() => {""" + JS_HELPERS + """
 
 ROW_IDS = """() => [...document.querySelectorAll('table tr[id]')].map(row => row.id)"""
 
+# links to an anchor on another page of the site (the changelog's links to leaderboard rows): [page, id]
+LINKS_TO_OTHER_PAGES = """() => [...document.querySelectorAll('a[href]')]
+  .map(link => new URL(link.getAttribute('href'), location.href))
+  .filter(url => url.origin === location.origin && url.hash.length > 1 && url.pathname !== location.pathname)
+  .map(url => [url.pathname.replace(/^\\//, '') || 'index.html', decodeURIComponent(url.hash.slice(1))])"""
+
 # the page was loaded with #<id> in the URL: the row must be in view (its page's scripts may have sorted the table)
 ANCHOR_LANDING = """id => {""" + JS_HELPERS + """
   const target = document.getElementById(id);
@@ -243,8 +250,9 @@ def is_same_origin(url, base_url):
     return url == base_url or url.startswith(base_url + '/') or url.split(':', 1)[0] in ('data', 'blob', 'about')
 
 
-def check_page(browser, base_url, page_name, width):
-    """Problems of one page at one viewport width."""
+def check_page(browser, base_url, page_name, width, checked_targets):
+    """Problems of one page at one viewport width. `checked_targets` (a set of (page, id), shared by the
+    pages of one width) skips anchors on other pages that an earlier page already linked to."""
     problems = []
 
     def block_external_requests(route):
@@ -277,12 +285,22 @@ def check_page(browser, base_url, page_name, width):
     if page is not None:
         problems.extend(page.evaluate(LAYOUT_CHECKS))
         row_ids = page.evaluate(ROW_IDS)
+        links_to_other_pages = sorted({tuple(link) for link in page.evaluate(LINKS_TO_OTHER_PAGES)})
         page.close()
         # a link from elsewhere to a row: the page loads with the anchor (first and last row of each table)
         for row_id in sorted({row_ids[0], row_ids[-1]}) if row_ids else []:
             anchored = open_page(f'{base_url}/{page_name}#{row_id}')
             if anchored is not None:
                 problems.extend(anchored.evaluate(ANCHOR_LANDING, row_id))
+                anchored.close()
+        # this page's links to anchors on other pages (the changelog's model links): the target exists and lands in view
+        for target_page, target_id in links_to_other_pages:
+            if (target_page, target_id) in checked_targets:
+                continue
+            checked_targets.add((target_page, target_id))
+            anchored = open_page(f'{base_url}/{target_page}#{target_id}')
+            if anchored is not None:
+                problems.extend(f'link to {target_page}#{target_id}: {problem}' for problem in anchored.evaluate(ANCHOR_LANDING, target_id))
                 anchored.close()
     return [f'{page_name} @ {width} px: {problem}' for problem in problems]
 
@@ -294,8 +312,9 @@ def browser_problems(directory, pages, widths=WIDTHS):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             for width in widths:
+                checked_targets = set()
                 for page_name in pages:
-                    problems.extend(check_page(browser, base_url, page_name, width))
+                    problems.extend(check_page(browser, base_url, page_name, width, checked_targets))
             browser.close()
     finally:
         server.shutdown()

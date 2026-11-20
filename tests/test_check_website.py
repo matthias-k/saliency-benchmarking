@@ -124,6 +124,10 @@ def site(tmp_path_factory):
     write_page(directory, 'row_anchors', style=STICKY + ' tbody tr { scroll-margin-top: 40px; }', body=ROWS)
     write_page(directory, 'row_under_header', style=STICKY, body=ROWS)
     write_page(directory, 'duplicate_ids', body='<p id="twice">a</p><p id="twice">b</p>')
+    # links to rows on other pages (the changelog): the row must exist and land in view
+    write_page(directory, 'links_to_rows', body='<a href="/row_anchors.html#row-59">a row</a> <a href="row_anchors.html#row-0">again</a>')
+    write_page(directory, 'link_to_missing_row', body='<a href="/row_anchors.html#row-99">no such row</a>')
+    write_page(directory, 'link_to_covered_row', body='<a href="/row_under_header.html#row-30">a covered row</a>')
     return directory
 
 
@@ -139,6 +143,10 @@ def test_row_anchors_landing_below_the_sticky_header_pass(site):
     assert problems_for(site, 'row_anchors') == []
 
 
+def test_links_to_rows_on_other_pages_land_on_the_row(site):
+    assert problems_for(site, 'links_to_rows') == []
+
+
 @pytest.mark.parametrize('name, reason', [
     ('external', 'example.com'),
     ('wide', 'horizontal'),
@@ -146,6 +154,8 @@ def test_row_anchors_landing_below_the_sticky_header_pass(site):
     ('js_error', 'undefinedFunction'),
     ('row_under_header', 'covered'),
     ('duplicate_ids', 'duplicate id'),
+    ('link_to_missing_row', 'row_anchors.html#row-99'),
+    ('link_to_covered_row', 'covered'),
 ])
 def test_broken_page_fails_with_page_and_reason(site, name, reason):
     problems = problems_for(site, name)

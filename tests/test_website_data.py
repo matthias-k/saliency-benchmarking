@@ -6,12 +6,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from saliency_benchmarking.website_data import WebsiteDataError, check_public_configs, rows_and_versions  # noqa: E402
+from saliency_benchmarking.website_data import WebsiteDataError, changelog_months, check_changelog_events, check_public_configs, generated_changelog_events, is_baseline_row, merged_changelog, rows_and_versions  # noqa: E402
 
 
-def config(public=True, dataset='MIT300', model_id='deepgaze-iie', added='2020-12-23'):
+def config(public=True, dataset='MIT300', model_id='deepgaze-iie', added='2020-12-23', display_name=None):
     """A validated config as `load_config` returns it, reduced to what the website rules read."""
-    return {'public': public, 'dataset': dataset, 'model': {'id': model_id}, 'display': {'added_to_leaderboard': added}}
+    return {'public': public, 'dataset': dataset, 'model': {'id': model_id}, 'display': {'added_to_leaderboard': added, 'name': display_name}}
 
 
 def rejection_message(configs, directories_with_results=None):
@@ -56,9 +56,9 @@ def test_one_id_on_several_datasets_and_versions_with_different_dates_pass():
     check_public_configs(configs, directories_with_results=set(configs))
 
 
-def row(directory, **config_fields):
-    """A leaderboard row as `website-data` builds it: the scores, the directory and the config."""
-    return {'AUC': 0.9, 'directory': directory, 'config': config(**config_fields)}
+def row(directory, name=None, **config_fields):
+    """A leaderboard row as `website-data` builds it: the scores, the model name, the directory and the config."""
+    return {'AUC': 0.9, 'name': name or directory.split('/')[-1], 'directory': directory, 'config': config(**config_fields)}
 
 
 def test_per_id_the_submission_with_the_latest_added_date_is_the_row_and_earlier_ones_its_versions_oldest_first():
@@ -87,3 +87,175 @@ def test_a_public_submission_on_a_dataset_without_a_leaderboard_is_refused_by_di
     message = rejection_message({'submissions/2020-01-01_MIT1003': config(dataset='MIT1003')})
     assert 'submissions/2020-01-01_MIT1003' in message
     assert 'MIT1003' in message and 'leaderboard' in message
+
+
+# --- changelog -----------------------------------------------------------------------------------
+
+def leaderboards(**rows_by_dataset):
+    """`data['leaderboards']` as `website-data` builds it, rows grouped into rows and versions."""
+    return {dataset: {'rows': rows_and_versions(rows)} for dataset, rows in rows_by_dataset.items()}
+
+
+def test_generated_events_are_a_launch_per_leaderboard_then_additions_and_updates_and_baselines_produce_none():
+    mit300 = leaderboards(MIT300=[
+        row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24'),
+        row('submissions/initial/centerbias', model_id='centerbias', added='2019-10-24'),
+        row('submissions/initial/gold_crossvalidated', model_id='gold-standard-leave-one-subject-out', added='2019-10-24'),
+        row('submissions/2020-09-25_UNISAL', model_id='unisal', added='2020-10-14'),
+        row('submissions/2019-11-07_UNISAL', model_id='unisal', added='2020-08-17'),
+        row('submissions/2020-09-24_3-DRSE-MIT300', model_id='deepgaze-iie', added='2020-12-23'),
+    ])
+    assert generated_changelog_events(mit300) == [
+        {'date': '2019-10-24', 'kind': 'launched', 'scope': 'dataset', 'dataset': 'MIT300', 'models': ['ittikoch']},
+        {'date': '2020-08-17', 'kind': 'added', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'unisal'},
+        {'date': '2020-10-14', 'kind': 'updated', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'unisal'},
+        {'date': '2020-12-23', 'kind': 'added', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'deepgaze-iie'},
+    ]
+
+
+def test_the_launch_day_is_the_earliest_added_day_of_the_leaderboard_even_if_only_a_baseline_was_added_then():
+    leaderboards_by_dataset = leaderboards(CAT2000=[
+        row('submissions/initial_CAT2000/centerbias', dataset='CAT2000', model_id='centerbias', added='2021-04-01'),
+        row('submissions/2021-03-01_SSR_CAT2000', dataset='CAT2000', model_id='ssr', added='2021-04-09'),
+    ])
+    assert generated_changelog_events(leaderboards_by_dataset) == [
+        {'date': '2021-04-01', 'kind': 'launched', 'scope': 'dataset', 'dataset': 'CAT2000', 'models': []},
+        {'date': '2021-04-09', 'kind': 'added', 'scope': 'dataset', 'dataset': 'CAT2000', 'model': 'ssr'},
+    ]
+
+
+def test_a_model_present_at_launch_and_updated_later_is_in_the_launch_entry_and_once_updated():
+    cat2000 = leaderboards(CAT2000=[
+        row('submissions/2025-06-18_UNISAL_CAT2000', dataset='CAT2000', model_id='unisal', added='2025-10-19'),
+        row('submissions/2024-02-15_UNISAL_CAT2000_optimal_rescaling', dataset='CAT2000', model_id='unisal', added='2021-04-09'),
+        row('submissions/2021-03-01_SSR_CAT2000', dataset='CAT2000', model_id='ssr', added='2021-04-09'),
+    ])
+    assert generated_changelog_events(cat2000) == [
+        {'date': '2021-04-09', 'kind': 'launched', 'scope': 'dataset', 'dataset': 'CAT2000', 'models': ['ssr', 'unisal']},
+        {'date': '2025-10-19', 'kind': 'updated', 'scope': 'dataset', 'dataset': 'CAT2000', 'model': 'unisal'},
+    ]
+
+
+def note(date, text, scope='dataset', dataset='MIT300'):
+    """A hand-written entry as `load_website_changelog` returns it."""
+    return {'date': date, 'scope': scope, 'dataset': dataset, 'text': text}
+
+
+def test_merged_changelog_is_newest_first_and_on_one_day_notes_launches_additions_updates_in_leaderboard_order():
+    notes = [note('2019-10-24', 'Launch of the benchmark', scope='all', dataset=None), note('2026-11-13', 'A note')]
+    events = [
+        {'date': '2019-10-24', 'kind': 'launched', 'scope': 'dataset', 'dataset': 'MIT300', 'models': ['ittikoch']},
+        {'date': '2026-11-13', 'kind': 'updated', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'xsoyelnet-ml'},
+        {'date': '2026-11-13', 'kind': 'added', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'deepgaze-iie'},
+        {'date': '2026-11-13', 'kind': 'added', 'scope': 'dataset', 'dataset': 'CAT2000', 'model': 'aim'},
+        {'date': '2026-11-13', 'kind': 'added', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'bms'},
+        {'date': '2026-11-13', 'kind': 'updated', 'scope': 'dataset', 'dataset': 'COCO-Freeview', 'model': 'xsoyelnet-ml'},
+    ]
+    merged = merged_changelog(notes, events)
+    assert [(entry['date'], entry['kind'], entry['dataset'], entry.get('model')) for entry in merged] == [
+        ('2026-11-13', 'note', 'MIT300', None),
+        ('2026-11-13', 'added', 'MIT300', 'bms'),
+        ('2026-11-13', 'added', 'MIT300', 'deepgaze-iie'),
+        ('2026-11-13', 'added', 'CAT2000', 'aim'),
+        ('2026-11-13', 'updated', 'MIT300', 'xsoyelnet-ml'),
+        ('2026-11-13', 'updated', 'COCO-Freeview', 'xsoyelnet-ml'),
+        ('2019-10-24', 'note', None, None),
+        ('2019-10-24', 'launched', 'MIT300', None),
+    ]
+    assert merged[-2] == {'date': '2019-10-24', 'kind': 'note', 'scope': 'all', 'dataset': None, 'text': 'Launch of the benchmark'}
+    assert merged[-1] == events[0]
+
+
+def test_the_changelog_check_passes_on_the_generated_events_and_names_a_row_that_is_missing_or_counted_twice():
+    leaderboards_by_dataset = leaderboards(MIT300=[
+        row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24'),
+        row('submissions/initial/centerbias', model_id='centerbias', added='2019-10-24'),
+        row('submissions/2020-09-25_UNISAL', model_id='unisal', added='2020-10-14'),
+        row('submissions/2019-11-07_UNISAL', model_id='unisal', added='2020-08-17'),
+    ])
+    changelog = merged_changelog([note('2019-10-24', 'Launch')], generated_changelog_events(leaderboards_by_dataset))
+    check_changelog_events(leaderboards_by_dataset, changelog)
+
+    without_the_update = [entry for entry in changelog if entry['kind'] != 'updated']
+    with pytest.raises(WebsiteDataError) as excinfo:
+        check_changelog_events(leaderboards_by_dataset, without_the_update)
+    assert 'unisal' in str(excinfo.value) and 'MIT300' in str(excinfo.value) and 'updated' in str(excinfo.value)
+
+    launched_and_added = changelog + [{'date': '2019-10-24', 'kind': 'added', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'ittikoch'}]
+    with pytest.raises(WebsiteDataError) as excinfo:
+        check_changelog_events(leaderboards_by_dataset, launched_and_added)
+    assert 'ittikoch' in str(excinfo.value) and 'MIT300' in str(excinfo.value)
+
+    with_a_baseline = changelog + [{'date': '2019-10-24', 'kind': 'added', 'scope': 'dataset', 'dataset': 'MIT300', 'model': 'centerbias'}]
+    with pytest.raises(WebsiteDataError) as excinfo:
+        check_changelog_events(leaderboards_by_dataset, with_a_baseline)
+    assert 'centerbias' in str(excinfo.value)
+
+
+def test_changelog_months_are_newest_first_with_notes_launches_and_one_line_per_dataset_merging_same_day_entries_of_one_id():
+    leaderboards_by_dataset = leaderboards(
+        MIT300=[
+            row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24', display_name='[IttiKoch](http://www.saliencytoolbox.net/)'),
+            row('submissions/initial/centerbias', model_id='centerbias', added='2019-10-24', display_name='*Centerbias*'),
+            row('submissions/2019-11-07_UNISAL', model_id='unisal', added='2020-08-17', display_name='UNISAL (old)'),
+            row('submissions/2020-09-25_UNISAL', model_id='unisal', added='2020-10-14', display_name='UNISAL'),
+            row('submissions/2026-11-02_xSoyelNet-ML_MIT300', model_id='xsoyelnet-ml', added='2026-11-02', name='xSoyelNet-ML'),
+            row('submissions/2026-11-09_xSoyelNet-ML_MIT300', model_id='xsoyelnet-ml', added='2026-11-13', name='xSoyelNet-ML'),
+            row('submissions/2020-09-24_3-DRSE-MIT300', model_id='deepgaze-iie', added='2026-11-02', display_name='DeepGaze IIE'),
+        ],
+        CAT2000=[
+            row('submissions/2021-03-01_SSR_CAT2000', dataset='CAT2000', model_id='ssr', added='2021-04-09', display_name='SSR'),
+            row('submissions/2026-11-02_xSoyelNet-ML_CAT2000', dataset='CAT2000', model_id='xsoyelnet-ml', added='2026-11-02', name='xSoyelNet-ML'),
+            row('submissions/2026-11-09_xSoyelNet-ML_CAT2000', dataset='CAT2000', model_id='xsoyelnet-ml', added='2026-11-13', name='xSoyelNet-ML'),
+        ],
+    )
+    notes = [note('2019-10-24', 'Launch of the benchmark', scope='all', dataset=None), note('2026-11-13', 'A note', dataset='CAT2000')]
+    months = changelog_months(merged_changelog(notes, generated_changelog_events(leaderboards_by_dataset)), leaderboards_by_dataset)
+
+    assert [month['title'] for month in months] == ['November 2026', 'April 2021', 'October 2020', 'August 2020', 'October 2019']
+
+    november = months[0]
+    assert november['notes'] == [{'date': '2026-11-13', 'day': '13 November', 'scope': 'dataset', 'dataset': 'CAT2000', 'text': 'A note'}]
+    assert november['launches'] == []
+    deepgaze = {'id': 'deepgaze-iie', 'name': 'DeepGaze IIE', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#deepgaze-iie'}]}
+    xsoyelnet = {'id': 'xsoyelnet-ml', 'name': 'xSoyelNet-ML', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#xsoyelnet-ml'},
+                                                                        {'dataset': 'CAT2000', 'href': '/results_CAT2000.html#xsoyelnet-ml'}]}
+    assert november['lines'] == [
+        {'datasets': ['MIT300'], 'added': [deepgaze], 'updated': []},
+        {'datasets': ['MIT300', 'CAT2000'], 'added': [xsoyelnet], 'updated': [xsoyelnet]},
+    ]
+
+    assert months[1]['launches'] == [{'dataset': 'CAT2000', 'href': '/results_CAT2000.html',
+                                      'models': [{'id': 'ssr', 'name': 'SSR', 'rows': [{'dataset': 'CAT2000', 'href': '/results_CAT2000.html#ssr'}]}]}]
+    assert months[1]['lines'] == []
+
+    unisal = {'id': 'unisal', 'name': 'UNISAL', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#unisal'}]}
+    assert months[2]['lines'] == [{'datasets': ['MIT300'], 'added': [], 'updated': [unisal]}]
+    assert months[3]['lines'] == [{'datasets': ['MIT300'], 'added': [unisal], 'updated': []}]
+
+    october_2019 = months[4]
+    assert october_2019['notes'] == [{'date': '2019-10-24', 'day': '24 October', 'scope': 'all', 'dataset': None, 'text': 'Launch of the benchmark'}]
+    assert october_2019['launches'] == [{'dataset': 'MIT300', 'href': '/results.html',
+                                         'models': [{'id': 'ittikoch', 'name': 'IttiKoch', 'rows': [{'dataset': 'MIT300', 'href': '/results.html#ittikoch'}]}]}]
+
+
+def test_a_note_known_only_to_the_month_has_no_day():
+    months = changelog_months(merged_changelog([note('2019-11', 'Announced', scope='all', dataset=None)], []), {})
+    assert months == [{'month': '2019-11', 'title': 'November 2019', 'launches': [], 'lines': [],
+                       'notes': [{'date': '2019-11', 'day': None, 'scope': 'all', 'dataset': None, 'text': 'Announced'}]}]
+
+
+def test_rows_without_an_added_date_or_id_have_no_changelog_events_and_the_check_accepts_that():
+    """A `--not-only-public` preview also holds non-public rows; they are not benchmark events."""
+    preview = leaderboards(MIT300=[
+        row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24'),
+        row('submissions/2026-11-18_a-new-submission', public=False, model_id=None, added=None),
+    ])
+    events = generated_changelog_events(preview)
+    assert events == [{'date': '2019-10-24', 'kind': 'launched', 'scope': 'dataset', 'dataset': 'MIT300', 'models': ['ittikoch']}]
+    check_changelog_events(preview, merged_changelog([], events))
+
+
+def test_baseline_rows_are_recognized_under_an_absolute_submissions_directory():
+    assert is_baseline_row(row('/data/benchmark/submissions/initial_CAT2000/centerbias'))
+    assert not is_baseline_row(row('/data/benchmark/submissions/2020-09-25_UNISAL'))

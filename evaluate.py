@@ -36,7 +36,8 @@ from saliency_benchmarking.evaluation import MIT300, MIT300Old, MIT1003, CAT2000
 from saliency_benchmarking.matlab_evaluation import MIT300Matlab, CAT2000Matlab
 from saliency_benchmarking.models import ModelFromArchive, SaliencyMapModelFromArchive, IgnoreColorChannelSaliencyMapModel
 from saliency_benchmarking.utils import iterate_submissions
-from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION, LEADERBOARD_DATASETS, WebsiteDataError, check_public_configs, rows_and_versions
+from saliency_benchmarking.website_changelog import WebsiteChangelogError, load_website_changelog
+from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION, LEADERBOARD_DATASETS, WebsiteDataError, check_changelog_events, check_public_configs, generated_changelog_events, merged_changelog, rows_and_versions
 
 
 def import_from_string(name):
@@ -465,25 +466,34 @@ def _website_data(submissions_directory, only_public, dataset):
 @click.option('--submissions-directory', '-d', default='submissions', help='read submissions in this directory')
 @click.option('--only-public/--not-only-public', '-p', default=True)
 @click.option('-o', '--output', default='html/data.json')
-def website_data(submissions_directory, only_public, output):
+@click.option('--changelog', 'changelog_path', default='website_changelog.yaml', help='the hand-written changelog entries')
+def website_data(submissions_directory, only_public, output, changelog_path):
     # every config validates, public or not: the strict schema catches renamed and retired keys
     configs = {location: load_config(location) for location in iterate_submissions(submissions_directory)}
     # every public submission is a row: a leaderboard dataset, results, model.id and added_to_leaderboard; versions have different days
     directories_with_results = {location for location in configs if check_previous_results(location, accept_results_after='2000')}
     try:
         check_public_configs(configs, directories_with_results)
-    except WebsiteDataError as error:
+        hand_written_entries = load_website_changelog(changelog_path)
+    except (WebsiteDataError, WebsiteChangelogError) as error:
         raise click.ClickException(str(error)) from error
 
     leaderboards = {}
     for dataset in LEADERBOARD_DATASETS:
         leaderboards[dataset] = _website_data(submissions_directory, only_public, dataset)
 
+    # the hand-written entries and the events the public submissions imply (launches, added and updated models), newest first
+    changelog = merged_changelog(hand_written_entries, generated_changelog_events(leaderboards))
+    try:
+        check_changelog_events(leaderboards, changelog)
+    except WebsiteDataError as error:
+        raise click.ClickException(str(error)) from error
+
     website_data = {
         'schema_version': DATA_SCHEMA_VERSION,
         'generated': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'leaderboards': leaderboards,
-        'changelog': [],  # benchmark events (launches, added and updated models, hand-written notes), not filled yet
+        'changelog': changelog,
     }
 
     with open(output, 'w') as output_file:

@@ -33,6 +33,11 @@ External researchers submit model predictions on the test sets; we evaluate them
   with `_` or `.` are skipped. `submissions/initial*/centerbias` are the IG baselines.
 * `templates/results_mail.jinja2` — results mail sent back to submitters.
 * `html/` — separate git repo (website, `matthias-k/saliency-benchmark-website`), built by `render.py`.
+* `website_changelog.yaml` — the hand-written, benchmark-side changelog entries of the website (`date`,
+  `scope`, `dataset`, `text`). `website-data` merges them with the events the public submissions imply
+  (leaderboard launches, added and updated models, from `added_to_leaderboard`) into `data.json`;
+  those are never written to the file. Rendered on the landing page (the latest six months that have
+  entries) and in full on `changelog.html`.
 * `container/container.sif` — the current Singularity image (used by `run_singularity_server.sh`).
 
 ## Processing a new submission
@@ -169,7 +174,9 @@ Submissions that stay broken get `evaluation: {disabled: true}  # <reason>` in t
    id the public submission with the latest `added_to_leaderboard` is the row; a resubmission that replaces
    a row keeps the id, and the replaced submission stays `public: true` as its version (kept in `data.json`,
    not rendered). The schema (`saliency_benchmarking/config.py`) is strict: `website-data` validates every
-   config and rejects unknown or renamed keys.
+   config and rejects unknown or renamed keys. The changelog entry for the new row (or the update of an
+   existing one) is generated from these fields; only benchmark-side changes (new dataset, re-evaluation,
+   withdrawal) get a hand-written entry in `website_changelog.yaml`.
 2. `./run_singularity_server.sh make update-website-data` (writes `html/data.json`) →
    `make check-website` (renders locally with the conda env, since `render.py` needs `staticjinja`,
    which is not in the container; then `scripts/check_website.py`, see its docstring, compares every

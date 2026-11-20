@@ -1,0 +1,27 @@
+# Hand-written, benchmark-side changelog entries of the website (newest first). Read by
+# `evaluate.py website-data`, which merges them with the events the public submissions imply
+# (leaderboard launches, added and updated models; never written here) into html/data.json.
+#
+# Fields: date (quoted "YYYY-MM-DD", or "YYYY-MM" where only the month is known), scope (dataset,
+# ceiling or all), dataset (unless the scope is all), text (markdown).
+- date: "2024-05-16"
+  scope: dataset
+  dataset: COCO-Freeview
+  text: COCO-Freeview is hosted and evaluated here.
+- date: "2023-07-23"
+  scope: dataset
+  dataset: CAT2000
+  text: >-
+    Gold standard scores for CAT2000. CAT2000 scores changed slightly: the empirical saliency maps
+    had used a bandwidth that did not match the one provided with the dataset, which changed CC,
+    KLDiv and SIM, and IG had used a wrong baseline score as offset. All models were re-evaluated;
+    the [old results](/results_CAT2000_before_2023-07-23.html) are archived.
+- date: "2021-04-09"
+  scope: dataset
+  dataset: CAT2000
+  text: CAT2000 is available for evaluation again.
+- date: "2019-10-24"
+  scope: all
+  text: >-
+    Launch of the MIT/Tübingen Saliency Benchmark as the successor of the
+    [MIT Saliency Benchmark](https://saliency.mit.edu), evaluating MIT300 (announced in November 2019).
