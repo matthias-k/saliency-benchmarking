@@ -70,11 +70,15 @@ def rows_and_versions(rows):
     return current_rows
 
 
-def is_baseline_row(row):
-    """Gold standard and center bias rows: the IG baselines in `submissions/initial*/` (the website's
+def is_baseline_directory(directory):
+    """Gold standard and center bias submissions: the IG baselines in `submissions/initial*/` (the website's
     `is_baseline` macro, kept in step with it)."""
-    directory_parts = row['directory'].rstrip('/').split('/')
+    directory_parts = directory.rstrip('/').split('/')
     return directory_parts[-2].startswith('initial') and directory_parts[-1].startswith(('gold', 'centerbias'))
+
+
+def is_baseline_row(row):
+    return is_baseline_directory(row['directory'])
 
 
 def has_changelog_events(row):
@@ -181,12 +185,19 @@ def day_label(date):
     return f'{int(date[8:10])} {MONTH_NAMES[int(date[5:7]) - 1]}'
 
 
+def plain_text(name):
+    """A display name as text: markdown links and emphasis removed (`[IttiKoch](http://...)` -> `IttiKoch`)."""
+    return re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', name).replace('*', '')
+
+
+def plain_name_of_config(config):
+    """The name the leaderboard shows for a submission, as text: `display.name`, else the model name."""
+    return plain_text(config['display'].get('name') or config['model']['name'])
+
+
 def plain_name(row):
-    """The row's display name as text: markdown links and emphasis removed (`[IttiKoch](http://...)`
-    -> `IttiKoch`), the model name where there is no display name."""
-    name = row['config']['display'].get('name') or row['name']
-    name = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', name)
-    return name.replace('*', '')
+    """The row's display name as text, the model name (`row['name']`) where there is no display name."""
+    return plain_text(row['config']['display'].get('name') or row['name'])
 
 
 def changelog_months(changelog, leaderboards):
