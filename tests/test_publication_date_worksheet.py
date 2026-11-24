@@ -257,3 +257,81 @@ def test_cli_summary_names_the_public_rows_without_a_line(tmp_path):
 
     assert result.exit_code == 0, result.output
     assert f'no line: {submissions / "2021-11-24_mit300-HATES"} (publication announced, not cited: paper in preparation)' in result.output
+
+
+def test_review_markdown_has_one_section_per_model_grouped_by_the_attention_it_needs():
+    lines = [
+        worksheet_line('unisal', seed_date='2020-03-11', dataset='MIT300', directory='submissions/2020-09-25_UNISAL', display_name='UNISAL',
+                       citation=UNISAL_CITATION, publication_date='2020-03-11', precision='day',
+                       publication_date_source='https://arxiv.org/abs/2003.05477', seed_check='agrees', note='arXiv v1'),
+        worksheet_line('fes', seed_date='2013-10-04', dataset='MIT300', directory='submissions/SMILER/FES', display_name='FES',
+                       citation='Tavakoli et al. [FES [SCIA 2011]](http://link.springer.com/content/pdf/10.1007/978-3-642-21227-7_62)',
+                       publication_date='2011-05', precision='month', publication_date_source='https://doi.org/10.1007/978-3-642-21227-7_62',
+                       seed_check='differs', note='SCIA 2011'),
+        worksheet_line('casper-v1-salience', dataset='MIT300', directory='submissions/2021-10-13_CASPER', display_name='CASPER V1 Salience',
+                       citation='Rachel Heaton, John Hummel', note='no preprint found'),
+        worksheet_line('unisal', seed_date='2020-03-11', dataset='CAT2000', directory='submissions/2024-02-15_UNISAL_CAT2000', display_name='UNISAL',
+                       citation=UNISAL_CITATION, publication_date='2020-03-11', precision='day',
+                       publication_date_source='https://arxiv.org/abs/2003.05477', seed_check='agrees', note='arXiv v1'),
+        worksheet_line('lds', dataset='MIT300', directory='submissions/initial_MIT300/LDS', display_name='LDS',
+                       citation='Fang et al. [LDS [TNNLS 2016]](https://ieeexplore.ieee.org/document/7407672)',
+                       publication_date='2016', precision='year', publication_date_source='https://ieeexplore.ieee.org/document/7407672'),
+    ]
+
+    assert worksheet.review_markdown(lines, 'submissions') == '\n'.join([
+        '# Publication dates: review',
+        '',
+        '5 worksheet lines, 4 models. One section per model; the date applies to every row listed. Edit the date and the source in '
+        '`publication_dates_research.csv` (or annotate here), then the worksheet is regenerated.',
+        '',
+        '# no date (1)',
+        '',
+        '## CASPER V1 Salience (`casper-v1-salience`)',
+        '',
+        '- rows: MIT300 `2021-10-13_CASPER`',
+        '- citation: Rachel Heaton, John Hummel',
+        '- date: none',
+        '- note: no preprint found',
+        '',
+        '# seed differs (1)',
+        '',
+        '## FES (`fes`)',
+        '',
+        '- rows: MIT300 `SMILER/FES`',
+        '- citation: Tavakoli et al. [FES [SCIA 2011]](http://link.springer.com/content/pdf/10.1007/978-3-642-21227-7_62)',
+        '- date: **2011-05** (month)',
+        '- source: <https://doi.org/10.1007/978-3-642-21227-7_62>',
+        '- seed (notebook): 2013-10-04 → differs',
+        '- note: SCIA 2011',
+        '',
+        '# seed agrees or no seed (2)',
+        '',
+        '## UNISAL (`unisal`)',
+        '',
+        '- rows: MIT300 `2020-09-25_UNISAL`, CAT2000 `2024-02-15_UNISAL_CAT2000`',
+        f'- citation: {UNISAL_CITATION}',
+        '- date: **2020-03-11** (day)',
+        '- source: <https://arxiv.org/abs/2003.05477>',
+        '- seed (notebook): 2020-03-11 → agrees',
+        '- note: arXiv v1',
+        '',
+        '## LDS (`lds`)',
+        '',
+        '- rows: MIT300 `initial_MIT300/LDS`',
+        '- citation: Fang et al. [LDS [TNNLS 2016]](https://ieeexplore.ieee.org/document/7407672)',
+        '- date: **2016** (year)',
+        '- source: <https://ieeexplore.ieee.org/document/7407672>',
+        '',
+    ])
+
+
+def test_cli_also_writes_the_review_markdown_when_asked(tmp_path):
+    submissions = tmp_path / 'submissions'
+    write_submission(submissions / '2020-09-25_UNISAL')
+    review = tmp_path / 'review.md'
+
+    result = CliRunner().invoke(worksheet.main, ['-d', str(submissions), '-o', str(tmp_path / 'worksheet.csv'), '--review', str(review)])
+
+    assert result.exit_code == 0, result.output
+    assert review.read_text(encoding='utf-8').startswith('# Publication dates: review\n')
+    assert '## UNISAL (`unisal`)\n\n- rows: MIT300 `2020-09-25_UNISAL`\n' in review.read_text(encoding='utf-8')

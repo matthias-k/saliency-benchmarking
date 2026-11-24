@@ -13,10 +13,12 @@ swallowed by the rule. Nothing under `submissions/` is written; applying the rev
 ticket 08.
 
     python scripts/publication_date_worksheet.py
-    python scripts/publication_date_worksheet.py --research docs/issues/website-provenance/publication_dates_research.csv
+    python scripts/publication_date_worksheet.py --research docs/issues/website-provenance/publication_dates_research.csv \\
+        --review docs/issues/website-provenance/publication_dates_review.md
 """
 import csv
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -225,6 +227,58 @@ def write_worksheet(lines, output_path):
         writer.writerows(lines)
 
 
+REVIEW_GROUPS = [
+    ('no date', lambda line: not line['publication_date']),
+    ('seed differs', lambda line: line['seed_check'] == 'differs'),
+    ('seed agrees or no seed', lambda line: True),
+]
+
+
+def review_section(model_lines, submissions_directory):
+    """The markdown section of one model: its rows (directories relative to the submissions directory),
+    then the fields shared by its lines; the source, seed and note lines only where they have content."""
+    first = model_lines[0]
+    rows = ', '.join(f'{line["dataset"]} `{os.path.relpath(line["directory"], submissions_directory)}`' for line in model_lines)
+    section = [
+        f'## {first["display_name"]} (`{first["model_id"]}`)',
+        '',
+        f'- rows: {rows}',
+        f'- citation: {first["citation"]}',
+        f'- date: **{first["publication_date"]}** ({first["precision"]})' if first['publication_date'] else '- date: none',
+    ]
+    if first['publication_date_source']:
+        section.append(f'- source: <{first["publication_date_source"]}>')
+    if first['seed_date']:
+        section.append(f'- seed (notebook): {first["seed_date"]}' + (f' → {first["seed_check"]}' if first['seed_check'] else ''))
+    if first['note']:
+        section.append(f'- note: {first["note"]}')
+    return section
+
+
+def review_markdown(lines, submissions_directory):
+    """The worksheet rendered for the review: one section per model instead of one line per row, grouped
+    by the attention a model needs (no date, seed differs, the rest), each group in the worksheet's order."""
+    models = {}
+    for line in lines:
+        models.setdefault(line['model_id'], []).append(line)
+    groups = {name: [] for name, _ in REVIEW_GROUPS}
+    for model_lines in models.values():
+        name = next(name for name, needs_attention in REVIEW_GROUPS if needs_attention(model_lines[0]))
+        groups[name].append(model_lines)
+    parts = [
+        '# Publication dates: review',
+        '',
+        f'{len(lines)} worksheet lines, {len(models)} models. One section per model; the date applies to every row listed. '
+        'Edit the date and the source in `publication_dates_research.csv` (or annotate here), then the worksheet is regenerated.',
+        '',
+    ]
+    for name, _ in REVIEW_GROUPS:
+        parts += [f'# {name} ({len(groups[name])})', '']
+        for model_lines in groups[name]:
+            parts += review_section(model_lines, submissions_directory) + ['']
+    return '\n'.join(parts)
+
+
 def summary(lines, rows_without_a_line, seed_dates, researched_model_ids):
     """What the review needs to know, one line each: counts, the models without a date, the ones not
     researched, the ones whose seed date disagrees, the seed entries that are no model of the worksheet,
@@ -254,7 +308,9 @@ def summary(lines, rows_without_a_line, seed_dates, researched_model_ids):
 @click.option('--research', 'research_path', type=click.Path(exists=True, dir_okay=False),
               help='the researched dates, one row per model id: ' + ', '.join(RESEARCH_COLUMNS))
 @click.option('-o', '--output', 'output_path', default=str(DEFAULT_OUTPUT), show_default=True, help='the worksheet CSV to write')
-def main(submissions_directory, seed_notebook, research_path, output_path):
+@click.option('--review', 'review_path', type=click.Path(dir_okay=False),
+              help='also write the worksheet as markdown, one section per model, for the review')
+def main(submissions_directory, seed_notebook, research_path, output_path, review_path):
     """Write the publication-date worksheet (one line per public row with a citation) for the user's review."""
     try:
         seed_dates = seed_dates_from_notebook(seed_notebook)
@@ -265,6 +321,8 @@ def main(submissions_directory, seed_notebook, research_path, output_path):
     except (WorksheetError, OSError) as error:
         raise click.ClickException(str(error)) from error
     write_worksheet(lines, output_path)
+    if review_path:
+        Path(review_path).write_text(review_markdown(lines, submissions_directory), encoding='utf-8')
     click.echo(f'{output_path}: ' + summary(lines, rows_without_a_line, seed_dates, {research_row['model_id'] for research_row in research}))
 
 
