@@ -54,9 +54,11 @@ publication_date_source_url = schema.And(str, schema.Regex(r'^https?://\S+$'), e
 model_id_slug = schema.And(str, schema.Regex(r'^[a-z0-9]+(-[a-z0-9]+)*$'),
                            error='model.id must be a slug of lowercase ASCII letters, digits and single hyphens')
 
-# the reference rows of a leaderboard (`model.baseline`; absent for submitted models): the centerbias is the
-# floor and the IG reference, the leave-one-subject-out gold standard the ceiling, the gold standard pooled over
-# all fixations of an image is shown in the table and not drawn in the chart
+# the reference rows of a leaderboard (`model.baseline`; absent for submitted models). A value names the row's
+# role on the leaderboard, not how the row was computed: the centerbias is the floor and the IG reference, the
+# cross-validated gold standard the ceiling, whichever cross-validation scheme computes it (today
+# leave-one-subject-out), the gold standard pooled over all fixations of an image is shown in the table and not
+# drawn in the chart
 BASELINE_KINDS = ['centerbias', 'gold_crossvalidated', 'gold_upper']
 model_baseline = schema.Or(*BASELINE_KINDS, error='model.baseline must be one of ' + ', '.join(BASELINE_KINDS))
 

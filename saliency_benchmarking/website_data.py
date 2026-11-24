@@ -73,7 +73,9 @@ def rows_and_versions(rows):
 
 def baseline_kind_of(row):
     """The kind of reference row (`model.baseline`: `centerbias`, `gold_crossvalidated` or `gold_upper`),
-    None for a submitted model."""
+    None for a submitted model. A kind names the row's role on the leaderboard (floor and IG reference,
+    ceiling, table-only reference), not how the row was computed: `gold_crossvalidated` is the ceiling
+    whichever cross-validation scheme computes it (today leave-one-subject-out)."""
     return row['config']['model']['baseline']
 
 
