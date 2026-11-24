@@ -149,7 +149,7 @@ def test_new_config_has_commented_submission_and_display_keys_and_validates(tmp_
                 'added_to_leaderboard', 'code', 'id']:
         assert f'  #{key}:' in text, key
     config = load_config(write_config(tmp_path, text))
-    assert config['model'] == {'name': 'DGFNet', 'id': None, 'filename': 'DGFNet.zip', 'probabilistic': False, 'model': None, 'loss': False}
+    assert config['model'] == {'name': 'DGFNet', 'id': None, 'filename': 'DGFNet.zip', 'probabilistic': False, 'baseline': None, 'model': None, 'loss': False}
     assert config['dataset'] == 'MIT300'
     assert config['public'] is False
     assert config['submission'] == {}
@@ -192,3 +192,19 @@ def test_configs_without_optional_sections_get_separate_default_dicts(tmp_path):
     second = load_config(write_config(tmp_path, MINIMAL))
     assert first['display'] is not second['display']
     assert first['submission'] is not second['submission']
+
+
+@pytest.mark.parametrize('baseline', ['centerbias', 'gold_crossvalidated', 'gold_upper'])
+def test_model_baseline_accepts_the_three_kinds(tmp_path, baseline):
+    write_config(tmp_path, MINIMAL + f'  baseline: {baseline}\n')
+    assert load_config(tmp_path)['model']['baseline'] == baseline
+
+
+@pytest.mark.parametrize('baseline', ['gold_standard', 'center_bias', 'true', '""'])
+def test_model_baseline_of_another_kind_is_rejected(tmp_path, baseline):
+    assert 'baseline' in rejection_message(write_config(tmp_path, MINIMAL + f'  baseline: {baseline}\n'))
+
+
+def test_model_baseline_is_absent_for_submitted_models(tmp_path):
+    write_config(tmp_path, MINIMAL)
+    assert load_config(tmp_path)['model']['baseline'] is None

@@ -31,7 +31,7 @@ sys.path.insert(0, str(REPO))
 
 from saliency_benchmarking.config import DATE_PRECISIONS, display_schema, load_config  # noqa: E402
 from saliency_benchmarking.utils import iterate_submissions  # noqa: E402
-from saliency_benchmarking.website_data import is_baseline_directory, plain_name_of_config  # noqa: E402
+from saliency_benchmarking.website_data import is_baseline_config, plain_name_of_config  # noqa: E402
 
 
 class WorksheetError(ValueError):
@@ -82,11 +82,11 @@ def seed_date_for(model_id, display_name, seed_dates):
     return seed_dates_by_compact_name.get(compact(model_id)) or seed_dates_by_compact_name.get(compact(display_name)) or ''
 
 
-def reason_for_no_line(directory, config):
+def reason_for_no_line(config):
     """Why a public submission gets no worksheet line: a baseline, no citation, or a `display.publication`
     that announces the paper instead of citing it; None when it gets a line."""
     citation = config['display']['publication']
-    if is_baseline_directory(directory):
+    if is_baseline_config(config):
         return 'baseline'
     if not citation:
         return 'no citation'
@@ -106,7 +106,7 @@ def worksheet_lines(submissions_directory, seed_dates):
     """One line (a dict with `COLUMNS`) per public submission with a citation, in directory order."""
     lines = []
     for directory, config in public_submissions(submissions_directory):
-        if reason_for_no_line(directory, config) is not None:
+        if reason_for_no_line(config) is not None:
             continue
         citation = config['display']['publication']
         display_name = plain_name_of_config(config)
@@ -131,7 +131,7 @@ def public_rows_without_a_line(submissions_directory):
     """[(directory, reason)] for the public submissions that get no line, in directory order."""
     rows_without_a_line = []
     for directory, config in public_submissions(submissions_directory):
-        reason = reason_for_no_line(directory, config)
+        reason = reason_for_no_line(config)
         if reason is not None:
             rows_without_a_line.append((directory, reason))
     return rows_without_a_line

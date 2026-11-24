@@ -16,7 +16,7 @@ UNISAL_CITATION = ('R. Droste, J. Jiao, J.A. Noble: [Unified Image and Video Sal
 
 
 def write_submission(directory, dataset='MIT300', model_id='unisal', name='UNISAL', publication=UNISAL_CITATION,
-                     public=True, display_name=None):
+                     public=True, display_name=None, baseline=None):
     directory.mkdir(parents=True)
     display_lines = [f'  publication: {publication!r}' if publication is not None else '',
                      f'  name: {display_name!r}' if display_name else '',
@@ -28,6 +28,7 @@ def write_submission(directory, dataset='MIT300', model_id='unisal', name='UNISA
         f'  id: {model_id}',
         '  filename: predictions.hdf5',
         '  probabilistic: true',
+        f'  baseline: {baseline}' if baseline else '',
         f'public: {str(public).lower()}',
         'display:',
         *[line for line in display_lines if line],
@@ -63,9 +64,9 @@ def test_rows_without_a_publication_get_no_line(tmp_path):
     write_submission(tmp_path / 'under_review', model_id='xsoyelnet-ml', publication='Hamit Soyel (paper under review)')
     write_submission(tmp_path / 'work_in_progress', model_id='ani', publication='(work in progress)')
     write_submission(tmp_path / 'initial' / 'centerbias', model_id='centerbias', name='Centerbias',
-                     publication='*kernel density estimate with uniform mixture component*')
+                     publication='*kernel density estimate with uniform mixture component*', baseline='centerbias')
     write_submission(tmp_path / 'initial_CAT2000' / 'gold_crossvalidated', dataset='CAT2000', model_id='gold-standard-leave-one-subject-out',
-                     name='Gold Standard', publication='*Gaussian kernel density estimate, leave-one-subject-out*')
+                     name='Gold Standard', publication='*Gaussian kernel density estimate, leave-one-subject-out*', baseline='gold_crossvalidated')
     write_submission(tmp_path / '2020-09-25_UNISAL')
 
     lines = worksheet.worksheet_lines(tmp_path, seed_dates={})
@@ -236,11 +237,11 @@ def test_public_rows_without_a_line_are_listed_with_their_reason(tmp_path):
     write_submission(tmp_path / 'not_public', model_id='hidden', public=False)
     write_submission(tmp_path / 'no_citation', model_id='clueify', publication='')
     write_submission(tmp_path / 'work_in_progress', model_id='ani', publication='(work in progress)')
-    write_submission(tmp_path / 'initial' / 'centerbias', model_id='centerbias', name='Centerbias', publication='*kernel density estimate*')
+    write_submission(tmp_path / 'baselines' / 'centerbias', model_id='centerbias', name='Centerbias', publication='*kernel density estimate*', baseline='centerbias')
     write_submission(tmp_path / '2020-09-25_UNISAL')
 
     assert worksheet.public_rows_without_a_line(tmp_path) == [
-        (str(tmp_path / 'initial' / 'centerbias'), 'baseline'),
+        (str(tmp_path / 'baselines' / 'centerbias'), 'baseline'),
         (str(tmp_path / 'no_citation'), 'no citation'),
         (str(tmp_path / 'work_in_progress'), 'publication announced, not cited: (work in progress)'),
     ]

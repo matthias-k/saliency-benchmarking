@@ -5,8 +5,9 @@ Kept free of dependencies: `render.py` runs outside the container.
 """
 import re
 
-# of the top-level shape {"schema_version", "generated", "leaderboards", "changelog"}
-DATA_SCHEMA_VERSION = 1
+# of the shape of data.json: the top level {"schema_version", "generated", "leaderboards", "changelog"} and what the
+# templates read from a row (2: `row['config']['model']['baseline']` marks the baseline rows)
+DATA_SCHEMA_VERSION = 2
 
 # the datasets with a leaderboard page, in the order of the website
 LEADERBOARD_DATASETS = ['MIT300', 'CAT2000', 'COCO-Freeview']
@@ -70,15 +71,46 @@ def rows_and_versions(rows):
     return current_rows
 
 
-def is_baseline_directory(directory):
-    """Gold standard and center bias submissions: the IG baselines in `submissions/initial*/` (the website's
-    `is_baseline` macro, kept in step with it)."""
-    directory_parts = directory.rstrip('/').split('/')
-    return directory_parts[-2].startswith('initial') and directory_parts[-1].startswith(('gold', 'centerbias'))
+def baseline_kind_of(row):
+    """The kind of reference row (`model.baseline`: `centerbias`, `gold_crossvalidated` or `gold_upper`),
+    None for a submitted model."""
+    return row['config']['model']['baseline']
+
+
+def is_baseline_config(config):
+    """A reference row (centerbias or gold standard) is marked by `model.baseline` in its config, like the
+    website's `is_baseline` macro reads it, never by its directory."""
+    return config['model']['baseline'] is not None
 
 
 def is_baseline_row(row):
-    return is_baseline_directory(row['directory'])
+    return is_baseline_config(row['config'])
+
+
+# the baseline kinds every leaderboard needs exactly one public row of: the centerbias (the IG reference and the
+# floor of the chart) and the cross-validated gold standard (the ceiling); `gold_upper` is optional, not every
+# leaderboard has one. Listed here again (config.py has all kinds): this module stays free of config.py's dependencies.
+REQUIRED_BASELINE_KINDS = ['centerbias', 'gold_crossvalidated']
+
+
+def check_baseline_rows(leaderboards):
+    """Every leaderboard in `leaderboards` ({dataset: {'rows': rows with their versions}}) has exactly one
+    public row of each required baseline kind (`centerbias`, `gold_crossvalidated`) and at most one of any
+    kind; the error names the leaderboard and the kind, for duplicates also their directories. Non-public
+    rows (a `--not-only-public` preview, the sAUC helpers) are not rows and do not count; the versions of a
+    resubmitted baseline are one row."""
+    for dataset, leaderboard in leaderboards.items():
+        directories_by_baseline_kind = {}  # baseline kind -> directories of the public rows of that kind
+        for row in leaderboard['rows']:
+            if row['config']['public'] and is_baseline_row(row):
+                directories_by_baseline_kind.setdefault(baseline_kind_of(row), []).append(row['directory'])
+        for baseline_kind in REQUIRED_BASELINE_KINDS:
+            if baseline_kind not in directories_by_baseline_kind:
+                raise WebsiteDataError(f'{dataset}: no public row with model.baseline {baseline_kind}; every leaderboard needs one')
+        for baseline_kind, directories in directories_by_baseline_kind.items():
+            if len(directories) > 1:
+                raise WebsiteDataError(f'{dataset}: {len(directories)} public rows with model.baseline {baseline_kind} ({", ".join(directories)}); '
+                                       f'at most one per leaderboard, a replacement is a version of the row (same model.id)')
 
 
 def has_changelog_events(row):

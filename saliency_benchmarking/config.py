@@ -54,6 +54,12 @@ publication_date_source_url = schema.And(str, schema.Regex(r'^https?://\S+$'), e
 model_id_slug = schema.And(str, schema.Regex(r'^[a-z0-9]+(-[a-z0-9]+)*$'),
                            error='model.id must be a slug of lowercase ASCII letters, digits and single hyphens')
 
+# the reference rows of a leaderboard (`model.baseline`; absent for submitted models): the centerbias is the
+# floor and the IG reference, the leave-one-subject-out gold standard the ceiling, the gold standard pooled over
+# all fixations of an image is shown in the table and not drawn in the chart
+BASELINE_KINDS = ['centerbias', 'gold_crossvalidated', 'gold_upper']
+model_baseline = schema.Or(*BASELINE_KINDS, error='model.baseline must be one of ' + ', '.join(BASELINE_KINDS))
+
 
 def section(spec):
     """Validator for an optional mapping: a header with every key commented out (`submission:` alone,
@@ -96,6 +102,7 @@ config_schema = schema.Schema({
         'filename': str,
         schema.Optional('model', default=None): dict,
         'probabilistic': bool,
+        schema.Optional('baseline', default=None): model_baseline,
         schema.Optional('loss', default=False): schema.Or('AUC', 'sAUC', 'IG', 'NSS', 'CC', 'KLDiv', 'SIM'),
     },
     # callable defaults: every config gets its own dict, not one shared instance

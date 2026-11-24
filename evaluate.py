@@ -37,7 +37,7 @@ from saliency_benchmarking.matlab_evaluation import MIT300Matlab, CAT2000Matlab
 from saliency_benchmarking.models import ModelFromArchive, SaliencyMapModelFromArchive, IgnoreColorChannelSaliencyMapModel
 from saliency_benchmarking.utils import iterate_submissions
 from saliency_benchmarking.website_changelog import WebsiteChangelogError, load_website_changelog
-from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION, LEADERBOARD_DATASETS, WebsiteDataError, check_changelog_events, check_public_configs, generated_changelog_events, merged_changelog, rows_and_versions
+from saliency_benchmarking.website_data import DATA_SCHEMA_VERSION, LEADERBOARD_DATASETS, WebsiteDataError, check_baseline_rows, check_changelog_events, check_public_configs, generated_changelog_events, merged_changelog, rows_and_versions
 
 
 def import_from_string(name):
@@ -485,6 +485,8 @@ def website_data(submissions_directory, only_public, output, changelog_path):
     # the hand-written entries and the events the public submissions imply (launches, added and updated models), newest first
     changelog = merged_changelog(hand_written_entries, generated_changelog_events(leaderboards))
     try:
+        # every leaderboard has its floor and ceiling (one public centerbias and gold_crossvalidated row), no kind twice
+        check_baseline_rows(leaderboards)
         check_changelog_events(leaderboards, changelog)
     except WebsiteDataError as error:
         raise click.ClickException(str(error)) from error
