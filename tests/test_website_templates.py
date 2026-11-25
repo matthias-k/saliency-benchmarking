@@ -78,7 +78,7 @@ def test_a_row_is_a_baseline_by_its_model_baseline_field_whatever_its_directory(
 
 def test_n_models_counts_the_rows_that_are_not_baselines():
     rows = [leaderboard_row('submissions/initial/centerbias', baseline='centerbias'),
-            leaderboard_row('submissions/initial/gold_crossvalidated', baseline='gold_crossvalidated'),
+            leaderboard_row('submissions/initial/gold_crossvalidated', baseline='gold_standard'),
             leaderboard_row('submissions/initial/gold_standard', baseline='gold_upper'),
             leaderboard_row('submissions/initial/IttiKoch'),
             leaderboard_row('submissions/2020-09-25_UNISAL')]

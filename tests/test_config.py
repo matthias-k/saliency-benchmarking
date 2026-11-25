@@ -194,13 +194,13 @@ def test_configs_without_optional_sections_get_separate_default_dicts(tmp_path):
     assert first['submission'] is not second['submission']
 
 
-@pytest.mark.parametrize('baseline', ['centerbias', 'gold_crossvalidated', 'gold_upper'])
+@pytest.mark.parametrize('baseline', ['centerbias', 'gold_standard', 'gold_upper'])
 def test_model_baseline_accepts_the_three_kinds(tmp_path, baseline):
     write_config(tmp_path, MINIMAL + f'  baseline: {baseline}\n')
     assert load_config(tmp_path)['model']['baseline'] == baseline
 
 
-@pytest.mark.parametrize('baseline', ['gold_standard', 'center_bias', 'true', '""'])
+@pytest.mark.parametrize('baseline', ['gold_crossvalidated', 'center_bias', 'true', '""'])
 def test_model_baseline_of_another_kind_is_rejected(tmp_path, baseline):
     assert 'baseline' in rejection_message(write_config(tmp_path, MINIMAL + f'  baseline: {baseline}\n'))
 

@@ -31,8 +31,10 @@ External researchers submit model predictions on the test sets; we evaluate them
 * `submissions/<YYYY-MM-DD>_<name>/` — one dir per submission: `config.yaml` + predictions
   (zip/hdf5/dir) + `results/<timestamp>.{csv,npz}`. Git-ignored (not versioned!). Dirs starting
   with `_` or `.` are skipped. The baseline rows (`submissions/initial*/{centerbias,gold_*}`) are marked by
-  `model.baseline` in their config (`centerbias`, the IG reference; `gold_crossvalidated`; `gold_upper`), never by
-  their directory; the `gold_crossvalidated_sAUC`/`_precomputed` helpers there are non-public and never rows.
+  `model.baseline` in their config, never by their directory: `centerbias` (the IG reference), `gold_standard` (the
+  ceiling, in the `gold_crossvalidated` directories) and `gold_upper` (the pooled variant, in the `gold_standard`
+  and `gold_upper` directories). The `gold_crossvalidated_sAUC`/`_precomputed` directories are evaluation helpers:
+  non-public, never rows, no `model.baseline`.
 * `templates/results_mail.jinja2` — results mail sent back to submitters.
 * `html/` — separate git repo (website, `matthias-k/saliency-benchmark-website`), built by `render.py`.
 * `website_changelog.yaml` — the hand-written, benchmark-side changelog entries of the website (`date`,

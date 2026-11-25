@@ -100,7 +100,7 @@ def test_generated_events_are_a_launch_per_leaderboard_then_additions_and_update
     mit300 = leaderboards(MIT300=[
         row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24'),
         row('submissions/initial/centerbias', model_id='centerbias', added='2019-10-24', baseline='centerbias'),
-        row('submissions/initial/gold_crossvalidated', model_id='gold-standard-leave-one-subject-out', added='2019-10-24', baseline='gold_crossvalidated'),
+        row('submissions/initial/gold_crossvalidated', model_id='gold-standard-leave-one-subject-out', added='2019-10-24', baseline='gold_standard'),
         row('submissions/2020-09-25_UNISAL', model_id='unisal', added='2020-10-14'),
         row('submissions/2019-11-07_UNISAL', model_id='unisal', added='2020-08-17'),
         row('submissions/2020-09-24_3-DRSE-MIT300', model_id='deepgaze-iie', added='2020-12-23'),
@@ -284,7 +284,7 @@ def test_rows_without_an_added_date_or_id_have_no_changelog_events_and_the_check
 
 def test_a_row_is_a_baseline_by_its_model_baseline_field_whatever_its_directory():
     assert is_baseline_row(row('submissions/2026-12-01_centerbias_rerun', model_id='centerbias', baseline='centerbias'))
-    assert is_baseline_row(row('jobs/evaluation/static/MIT300/gold_standard', model_id='gold-standard-leave-one-subject-out', baseline='gold_crossvalidated'))
+    assert is_baseline_row(row('jobs/evaluation/static/MIT300/gold_standard', model_id='gold-standard-leave-one-subject-out', baseline='gold_standard'))
     assert not is_baseline_row(row('submissions/initial_CAT2000/centerbias', model_id='centerbias'))
     assert not is_baseline_row(row('submissions/2020-09-25_UNISAL', model_id='unisal'))
 
@@ -302,10 +302,10 @@ def test_baseline_rows_by_field_produce_no_changelog_event_and_count_for_the_lau
 
 # --- baseline rows -------------------------------------------------------------------------------
 
-def baseline_rows(dataset='MIT300', centerbias=1, gold_crossvalidated=1, gold_upper=0, public=True):
+def baseline_rows(dataset='MIT300', centerbias=1, gold_standard=1, gold_upper=0, public=True):
     """Public baseline rows of one leaderboard: `centerbias` and so on are how many rows of that kind."""
     rows = []
-    for kind, count in [('centerbias', centerbias), ('gold_crossvalidated', gold_crossvalidated), ('gold_upper', gold_upper)]:
+    for kind, count in [('centerbias', centerbias), ('gold_standard', gold_standard), ('gold_upper', gold_upper)]:
         rows.extend(row(f'submissions/initial_{dataset}/{kind}_{number}', dataset=dataset, model_id=f'{kind}-{number}'.replace('_', '-'),
                         added='2019-10-24', baseline=kind, public=public) for number in range(count))
     return rows
@@ -318,19 +318,19 @@ def baseline_rejection_message(leaderboards_by_dataset):
     return str(excinfo.value)
 
 
-def test_a_leaderboard_with_one_public_centerbias_and_one_cross_validated_gold_standard_row_passes_with_or_without_a_pooled_one():
+def test_a_leaderboard_with_one_public_centerbias_and_one_gold_standard_row_passes_with_or_without_a_pooled_one():
     check_baseline_rows(leaderboards(MIT300=baseline_rows('MIT300', gold_upper=1) + [row('submissions/initial/IttiKoch', model_id='ittikoch', added='2019-10-24')],
                                      CAT2000=baseline_rows('CAT2000', gold_upper=1),
                                      **{'COCO-Freeview': baseline_rows('COCO-Freeview')}))
 
 
-@pytest.mark.parametrize('kind', ['centerbias', 'gold_crossvalidated'])
+@pytest.mark.parametrize('kind', ['centerbias', 'gold_standard'])
 def test_a_leaderboard_without_a_public_row_of_a_required_kind_is_refused_naming_leaderboard_and_kind(kind):
     message = baseline_rejection_message(leaderboards(MIT300=baseline_rows('MIT300'), CAT2000=baseline_rows('CAT2000', **{kind: 0})))
     assert 'CAT2000' in message and kind in message and 'MIT300' not in message
 
 
-@pytest.mark.parametrize('kind', ['centerbias', 'gold_crossvalidated', 'gold_upper'])
+@pytest.mark.parametrize('kind', ['centerbias', 'gold_standard', 'gold_upper'])
 def test_a_leaderboard_with_two_public_rows_of_one_kind_is_refused_naming_leaderboard_kind_and_rows(kind):
     message = baseline_rejection_message(leaderboards(**{'COCO-Freeview': baseline_rows('COCO-Freeview', **{kind: 2})}))
     assert 'COCO-Freeview' in message and kind in message
@@ -338,12 +338,13 @@ def test_a_leaderboard_with_two_public_rows_of_one_kind_is_refused_naming_leader
 
 
 def test_non_public_baseline_rows_of_a_preview_do_not_count():
-    """The sAUC helpers (`gold_crossvalidated_sAUC`) are non-public and never rows; a `--not-only-public` preview still lists them."""
-    helper = row('submissions/initial_COCO-Freeview/gold_crossvalidated_sAUC', dataset='COCO-Freeview', model_id='gold-standard-leave-one-subject-out-sauc-helper',
-                 added=None, baseline='gold_crossvalidated', public=False)
-    check_baseline_rows(leaderboards(**{'COCO-Freeview': baseline_rows('COCO-Freeview') + [helper]}))
-    message = baseline_rejection_message(leaderboards(**{'COCO-Freeview': baseline_rows('COCO-Freeview', gold_crossvalidated=0) + [helper]}))
-    assert 'COCO-Freeview' in message and 'gold_crossvalidated' in message
+    """A `--not-only-public` preview lists non-public configs as rows; they are not rows of the leaderboard and count
+    neither as the required row of their kind nor as a duplicate of it."""
+    preview = row('submissions/2026-12-01_gold_standard_rerun', dataset='COCO-Freeview', model_id='gold-standard-rerun',
+                  added=None, baseline='gold_standard', public=False)
+    check_baseline_rows(leaderboards(**{'COCO-Freeview': baseline_rows('COCO-Freeview') + [preview]}))
+    message = baseline_rejection_message(leaderboards(**{'COCO-Freeview': baseline_rows('COCO-Freeview', gold_standard=0) + [preview]}))
+    assert 'COCO-Freeview' in message and 'gold_standard' in message
 
 
 def test_the_versions_of_a_resubmitted_baseline_are_one_row():

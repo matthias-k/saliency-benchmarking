@@ -485,7 +485,7 @@ def website_data(submissions_directory, only_public, output, changelog_path):
     # the hand-written entries and the events the public submissions imply (launches, added and updated models), newest first
     changelog = merged_changelog(hand_written_entries, generated_changelog_events(leaderboards))
     try:
-        # every leaderboard has its floor and ceiling (one public centerbias and gold_crossvalidated row), no kind twice
+        # every leaderboard has its floor and ceiling (one public centerbias and gold_standard row), no kind twice
         check_baseline_rows(leaderboards)
         check_changelog_events(leaderboards, changelog)
     except WebsiteDataError as error:

@@ -72,9 +72,9 @@ def rows_and_versions(rows):
 
 
 def baseline_kind_of(row):
-    """The kind of reference row (`model.baseline`: `centerbias`, `gold_crossvalidated` or `gold_upper`),
+    """The kind of reference row (`model.baseline`: `centerbias`, `gold_standard` or `gold_upper`),
     None for a submitted model. A kind names the row's role on the leaderboard (floor and IG reference,
-    ceiling, table-only reference), not how the row was computed: `gold_crossvalidated` is the ceiling
+    ceiling, table-only reference), not how the row was computed: `gold_standard` is the ceiling
     whichever cross-validation scheme computes it (today leave-one-subject-out)."""
     return row['config']['model']['baseline']
 
@@ -90,17 +90,17 @@ def is_baseline_row(row):
 
 
 # the baseline kinds every leaderboard needs exactly one public row of: the centerbias (the IG reference and the
-# floor of the chart) and the cross-validated gold standard (the ceiling); `gold_upper` is optional, not every
-# leaderboard has one. Listed here again (config.py has all kinds): this module stays free of config.py's dependencies.
-REQUIRED_BASELINE_KINDS = ['centerbias', 'gold_crossvalidated']
+# floor of the chart) and the gold standard (the ceiling); `gold_upper` is optional, not every leaderboard has
+# one. Listed here again (config.py has all kinds): this module stays free of config.py's dependencies.
+REQUIRED_BASELINE_KINDS = ['centerbias', 'gold_standard']
 
 
 def check_baseline_rows(leaderboards):
     """Every leaderboard in `leaderboards` ({dataset: {'rows': rows with their versions}}) has exactly one
-    public row of each required baseline kind (`centerbias`, `gold_crossvalidated`) and at most one of any
+    public row of each required baseline kind (`centerbias`, `gold_standard`) and at most one of any
     kind; the error names the leaderboard and the kind, for duplicates also their directories. Non-public
-    rows (a `--not-only-public` preview, the sAUC helpers) are not rows and do not count; the versions of a
-    resubmitted baseline are one row."""
+    rows (a `--not-only-public` preview) are not rows and do not count; the versions of a resubmitted
+    baseline are one row."""
     for dataset, leaderboard in leaderboards.items():
         directories_by_baseline_kind = {}  # baseline kind -> directories of the public rows of that kind
         for row in leaderboard['rows']:

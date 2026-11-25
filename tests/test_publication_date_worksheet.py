@@ -66,7 +66,7 @@ def test_rows_without_a_publication_get_no_line(tmp_path):
     write_submission(tmp_path / 'initial' / 'centerbias', model_id='centerbias', name='Centerbias',
                      publication='*kernel density estimate with uniform mixture component*', baseline='centerbias')
     write_submission(tmp_path / 'initial_CAT2000' / 'gold_crossvalidated', dataset='CAT2000', model_id='gold-standard-leave-one-subject-out',
-                     name='Gold Standard', publication='*Gaussian kernel density estimate, leave-one-subject-out*', baseline='gold_crossvalidated')
+                     name='Gold Standard', publication='*Gaussian kernel density estimate, leave-one-subject-out*', baseline='gold_standard')
     write_submission(tmp_path / '2020-09-25_UNISAL')
 
     lines = worksheet.worksheet_lines(tmp_path, seed_dates={})
