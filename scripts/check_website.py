@@ -18,7 +18,10 @@ Two checks on every rendered page of the website repo (default `html/`):
   in view after the jump and after loading the page with the anchor in the URL (neither under the
   navbar nor covered by a sticky table header), every link to an anchor on another page of the
   site (the changelog's links to leaderboard rows) landing likewise on an existing target, no
-  request leaving the site's origin, no JS or console errors.
+  request leaving the site's origin, no JS or console errors. On a page with the state-of-the-art chart
+  (`chart_problems`): collapsed on load below 576 px (tapped there, a mouse above) and open without JS;
+  every metric and range button shows its view, whose labels stay inside the plot without overlapping;
+  a tap or the mouse next to a dot shows its hover label.
 
 Exits non-zero if anything differs or fails; push only when every reported difference is deliberate.
 """
@@ -246,6 +249,107 @@ ANCHOR_LANDING = """id => {""" + JS_HELPERS + """
 }"""
 
 
+# the state-of-the-art chart of a leaderboard page (templates/_chart.html), once open: the views shown, and the
+# permanent labels of the shown view as rendered (laid out at build time with estimated text widths): inside the
+# plot, not overlapping. The browser's box of a label is the font's ascent and descent (18 px at 13 px), 3 px taller
+# than the box the layout reserves (13 px above the baseline, 2 px below), which holds the glyphs: boxes may
+# overlap by that much vertically, not horizontally.
+TEXT_BOX_SLACK_PX = 3
+
+CHART_VIEWS_SHOWN = """() => [...document.querySelectorAll('#sota .sc-view')].filter(view => !view.hidden)
+  .map(view => view.dataset.metric + '/' + view.dataset.range)"""
+
+CHART_LABEL_PROBLEMS = """slack => {
+  const problems = [];
+  const view = document.querySelector('#sota .sc-view:not([hidden])');
+  const plot = view.querySelector('.sc-plot').getBoundingClientRect();
+  const labels = [...view.querySelectorAll('.env-label, .ref-label')].map(label => [label, label.getBoundingClientRect()])
+    .filter(([label, box]) => box.width > 0);
+  for (const [label, box] of labels) {
+    if (box.left < plot.left - 1 || box.right > plot.right + 1 || box.top < plot.top - slack || box.bottom > plot.bottom + slack) {
+      problems.push(`label "${label.textContent}" outside the plot`);
+    }
+  }
+  labels.forEach(([label, box], index) => {
+    for (const [other, otherBox] of labels.slice(index + 1)) {
+      const overlap = Math.min(box.right, otherBox.right) - Math.max(box.left, otherBox.left) > 1
+        && Math.min(box.bottom, otherBox.bottom) - Math.max(box.top, otherBox.top) > slack;
+      if (overlap) problems.push(`labels "${label.textContent}" and "${other.textContent}" overlap`);
+    }
+  });
+  return problems;
+}"""
+
+# the dot of the shown view furthest from its nearest neighbour (a tap next to it is nearest to it): its hover
+# label and its centre on the page
+ISOLATED_DOT = """() => {
+  const centres = [...document.querySelectorAll('#sota .sc-view:not([hidden]) circle.dot')].map(dot => {
+    const box = dot.getBoundingClientRect();
+    return {tip: dot.dataset.tip, x: box.left + box.width / 2, y: box.top + box.height / 2};
+  });
+  const room = centre => Math.min(...centres.filter(other => other !== centre).map(other => Math.hypot(other.x - centre.x, other.y - centre.y)));
+  return centres.reduce((best, centre) => room(centre) > room(best) ? centre : best);
+}"""
+
+CHART_TIP = """() => { const tip = document.querySelector('#sota .sota-tip'); return tip.hidden ? null : tip.innerText; }"""
+
+# below this width the chart is collapsed on load (the table is the main content on a phone)
+CHART_COLLAPSED_BELOW = 576
+
+
+def chart_problems(browser, base_url, page_name, width):
+    """Problems of the state-of-the-art chart of a page at one viewport width (touch below 576 px, a mouse
+    above): collapsed on load below 576 px and open above, open without JS; once open, every metric and range
+    button shows its view and only that one, the view's labels stay inside the plot without overlapping, no
+    horizontal page scroll; a tap (or the mouse) a few px off a dot shows its hover label."""
+    problems = []
+    touch = width < CHART_COLLAPSED_BELOW
+    context = browser.new_context(viewport={'width': width, 'height': 900}, has_touch=touch, is_mobile=touch)
+    page = context.new_page()
+    page.goto(f'{base_url}/{page_name}', wait_until='networkidle')
+    page.evaluate('document.fonts.ready')
+    is_open = page.locator('#sota').get_attribute('open') is not None
+    if is_open != (width >= CHART_COLLAPSED_BELOW):
+        problems.append(f'chart {"open" if is_open else "collapsed"} on load')
+    if not is_open:
+        page.click('#sota > summary')
+    if page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth'):
+        problems.append('horizontal page scroll with the chart open')
+    metrics = page.eval_on_selector_all('#sota button[data-metric]', 'buttons => buttons.map(button => button.dataset.metric)')
+    ranges = page.eval_on_selector_all('#sota button[data-range]', 'buttons => buttons.map(button => button.dataset.range)')
+    for metric in metrics:
+        for range_name in ranges:
+            page.click(f'#sota button[data-metric="{metric}"]')
+            page.click(f'#sota button[data-range="{range_name}"]')
+            shown = page.evaluate(CHART_VIEWS_SHOWN)
+            if shown != [f'{metric}/{range_name}']:
+                problems.append(f'chart buttons {metric}, {range_name} show {shown or "no view"}')
+                continue
+            problems.extend(f'chart {metric}/{range_name}: {problem}' for problem in page.evaluate(CHART_LABEL_PROBLEMS, TEXT_BOX_SLACK_PX))
+    page.click('#sota button[data-metric="AUC"]')
+    page.click('#sota button[data-range="recent"]')
+    dot = page.evaluate(ISOLATED_DOT)
+    if touch:
+        page.touchscreen.tap(dot['x'] + 6, dot['y'] + 6)  # a finger misses the 8 px dot a little
+    else:
+        page.mouse.move(dot['x'] + 6, dot['y'] + 6)
+    tip = page.evaluate(CHART_TIP)
+    name = dot['tip'].split('\n')[0]
+    if tip is None or name not in tip:
+        problems.append(f'{"a tap" if touch else "the mouse"} next to the dot of {name} shows {tip!r}, not its label')
+    context.close()
+
+    context = browser.new_context(viewport={'width': width, 'height': 900}, java_script_enabled=False)
+    page = context.new_page()
+    page.goto(f'{base_url}/{page_name}')
+    if page.locator('#sota').get_attribute('open') is None:
+        problems.append('chart collapsed without JS')
+    if not page.locator('#sota .sc-view[data-metric="AUC"][data-range="all"]').is_visible():
+        problems.append('no AUC view over all years without JS')
+    context.close()
+    return problems
+
+
 def is_same_origin(url, base_url):
     return url == base_url or url.startswith(base_url + '/') or url.split(':', 1)[0] in ('data', 'blob', 'about')
 
@@ -284,6 +388,7 @@ def check_page(browser, base_url, page_name, width, checked_targets):
     page = open_page(f'{base_url}/{page_name}')
     if page is not None:
         problems.extend(page.evaluate(LAYOUT_CHECKS))
+        has_chart = page.evaluate("() => document.getElementById('sota') !== null")
         row_ids = page.evaluate(ROW_IDS)
         links_to_other_pages = sorted({tuple(link) for link in page.evaluate(LINKS_TO_OTHER_PAGES)})
         page.close()
@@ -302,6 +407,8 @@ def check_page(browser, base_url, page_name, width, checked_targets):
             if anchored is not None:
                 problems.extend(f'link to {target_page}#{target_id}: {problem}' for problem in anchored.evaluate(ANCHOR_LANDING, target_id))
                 anchored.close()
+        if has_chart:
+            problems.extend(chart_problems(browser, base_url, page_name, width))
     return [f'{page_name} @ {width} px: {problem}' for problem in problems]
 
 
