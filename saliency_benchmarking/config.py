@@ -75,6 +75,13 @@ def source_required_with_date(display):
     return True
 
 
+def publication_required_with_date(display):
+    """A model without a publication (commercial, unpublished) has no publication date."""
+    if display['publication_date'] is not None and not display['publication']:
+        raise schema.SchemaError('publication_date needs a citation in display.publication; a model without a publication has none')
+    return True
+
+
 display_schema = schema.And(schema.Schema({
     schema.Optional('name', default=None): str,
     schema.Optional('publication', default=''): str,  # the citation, markdown
@@ -84,7 +91,7 @@ display_schema = schema.And(schema.Schema({
     schema.Optional('added_to_leaderboard', default=None): date_string('added_to_leaderboard', 'YYYY-MM-DD'),  # the day the row went live
     schema.Optional('code', default=''): MaybeString,
     schema.Optional('evaluation_comment', default=''): str,
-}), source_required_with_date)
+}), source_required_with_date, publication_required_with_date)
 
 submission_spec = schema.Schema({
     schema.Optional('mail'): str,

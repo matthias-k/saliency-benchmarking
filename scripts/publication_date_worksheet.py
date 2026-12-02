@@ -9,12 +9,13 @@ came first), its precision and source. The research is done once per model id (`
 with `model_id, publication_date, publication_date_source, note`) and copied to every directory of
 that id; a seed date that disagrees with it is flagged. Public rows that get no line (baselines,
 no citation, a publication announced but not cited) are listed, so that no real citation is
-swallowed by the rule. Nothing under `submissions/` is written; applying the reviewed worksheet is
-ticket 08.
+swallowed by the rule. Writing the worksheet writes nothing under `submissions/`; `--apply` inserts the
+reviewed dates and sources into the configs (ticket 08).
 
     python scripts/publication_date_worksheet.py
     python scripts/publication_date_worksheet.py --research docs/issues/website-provenance/publication_dates_research.csv \\
         --review docs/issues/website-provenance/publication_dates_review.md
+    python scripts/publication_date_worksheet.py --apply docs/issues/website-provenance/publication_dates_worksheet.csv
 """
 import csv
 import json
@@ -22,16 +23,19 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import List, NamedTuple
 
 import click
 import schema
+import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from saliency_benchmarking.config import DATE_PRECISIONS, display_schema, load_config  # noqa: E402
+from saliency_benchmarking.config import DATE_PRECISIONS, config_schema, display_schema, load_config  # noqa: E402
 from saliency_benchmarking.utils import iterate_submissions  # noqa: E402
 from saliency_benchmarking.website_data import is_baseline_config, plain_name_of_config  # noqa: E402
+from extract_added_dates import ConfigTextError, insert_into_section  # noqa: E402  (the text insertion of ticket 04's apply)
 
 
 class WorksheetError(ValueError):
@@ -175,8 +179,11 @@ def validated_research(research):
         model_id = research_row['model_id']
         if model_id in research_by_model_id:
             raise WorksheetError(f'{model_id}: researched twice')
-        try:  # the schema's optional keys take their default when absent, not when None
-            display_schema.validate({key: research_row[key] for key in ('publication_date', 'publication_date_source') if research_row[key]})
+        # the schema's optional keys take their default when absent, not when None; research is for a model with a
+        # worksheet line, which has a citation (the schema refuses a publication date without one)
+        dated_fields = {key: research_row[key] for key in ('publication_date', 'publication_date_source') if research_row[key]}
+        try:
+            display_schema.validate(dict(dated_fields, publication='(the citation of the worksheet line)'))
         except schema.SchemaError as error:
             raise WorksheetError(f'{model_id}: {error}') from error
         if not research_row['publication_date']:
@@ -220,11 +227,75 @@ def read_research(research_path):
         return list(reader)
 
 
+def read_worksheet(worksheet_path):
+    with open(worksheet_path, newline='', encoding='utf-8') as worksheet_file:
+        reader = csv.DictReader(worksheet_file)
+        if reader.fieldnames != COLUMNS:
+            raise WorksheetError(f'{worksheet_path}: columns must be {", ".join(COLUMNS)}')
+        return list(reader)
+
+
 def write_worksheet(lines, output_path):
     with open(output_path, 'w', newline='', encoding='utf-8') as output_file:
         writer = csv.DictWriter(output_file, fieldnames=COLUMNS)
         writer.writeheader()
         writer.writerows(lines)
+
+
+# --- applying the reviewed worksheet ---------------------------------------------------------------
+
+APPLIED_FIELDS = ['publication_date', 'publication_date_source']
+
+
+class ApplyReport(NamedTuple):
+    inserted: List[str]   # directories whose config got the date and its source
+    unchanged: List[str]  # directories whose config carried both values already
+    undated: List[str]    # directories of worksheet lines without a date (nothing to insert)
+
+
+def apply_worksheet(lines):
+    """Writes the reviewed `publication_date` and `publication_date_source` of every worksheet line into
+    `<directory>/config.yaml` by text insertion, right after `display.publication` (quoted strings). A
+    config already carrying a value keeps it when it is the reviewed one and stops the run when it is
+    another; every written config is checked to differ from the old one in exactly the two fields and to
+    validate against the schema."""
+    report = ApplyReport([], [], [])
+    for line in lines:
+        directory = line['directory']
+        if not line['publication_date']:
+            report.undated.append(directory)
+            continue
+        path = Path(directory) / 'config.yaml'
+        text = path.read_text(encoding='utf-8')
+        config = yaml.safe_load(text)
+        display = config.get('display') or {}
+        missing = []
+        for field in APPLIED_FIELDS:
+            if display.get(field) is None:
+                missing.append(field)
+            elif display[field] != line[field]:
+                raise WorksheetError(f'{directory}: display.{field} is {display[field]!r}, the worksheet says {line[field]!r}')
+        if not missing:
+            report.unchanged.append(directory)
+            continue
+        new_text = text
+        try:
+            for field, after in zip(APPLIED_FIELDS, ['publication', 'publication_date']):
+                if field in missing:
+                    new_text = insert_into_section(new_text, 'display', field, json.dumps(line[field]), after=after)
+        except ConfigTextError as error:
+            raise WorksheetError(f'{directory}: {error}') from error
+        new_config = yaml.safe_load(new_text)
+        config['display'] = dict(display, **{field: line[field] for field in APPLIED_FIELDS})
+        if new_config != config:
+            raise WorksheetError(f'{directory}: the insertion would change more than the two fields; left untouched')
+        try:
+            config_schema.validate(new_config)
+        except schema.SchemaError as error:
+            raise WorksheetError(f'{directory}: {error}') from error
+        path.write_text(new_text, encoding='utf-8')
+        report.inserted.append(directory)
+    return report
 
 
 REVIEW_GROUPS = [
@@ -310,8 +381,21 @@ def summary(lines, rows_without_a_line, seed_dates, researched_model_ids):
 @click.option('-o', '--output', 'output_path', default=str(DEFAULT_OUTPUT), show_default=True, help='the worksheet CSV to write')
 @click.option('--review', 'review_path', type=click.Path(dir_okay=False),
               help='also write the worksheet as markdown, one section per model, for the review')
-def main(submissions_directory, seed_notebook, research_path, output_path, review_path):
-    """Write the publication-date worksheet (one line per public row with a citation) for the user's review."""
+@click.option('--apply', 'apply_path', type=click.Path(exists=True, dir_okay=False),
+              help='write the dates and sources of this reviewed worksheet into the configs instead of writing a worksheet')
+def main(submissions_directory, seed_notebook, research_path, output_path, review_path, apply_path):
+    """Write the publication-date worksheet (one line per public row with a citation) for the user's review,
+    or apply the reviewed one."""
+    if apply_path:
+        try:
+            report = apply_worksheet(read_worksheet(apply_path))
+        except (WorksheetError, OSError, yaml.YAMLError) as error:
+            raise click.ClickException(str(error)) from error
+        click.echo(f'publication_date and publication_date_source inserted into {len(report.inserted)} configs, '
+                   f'{len(report.unchanged)} carried them already, {len(report.undated)} worksheet lines without a date')
+        for directory in report.inserted:
+            click.echo(f'  {directory}')
+        return
     try:
         seed_dates = seed_dates_from_notebook(seed_notebook)
         lines = worksheet_lines(submissions_directory, seed_dates)

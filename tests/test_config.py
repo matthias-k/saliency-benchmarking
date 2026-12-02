@@ -69,6 +69,7 @@ def test_top_level_comment_stays_accepted(tmp_path):
 def test_publication_date_with_source_is_accepted_in_three_precisions(tmp_path, date):
     write_config(tmp_path, MINIMAL + f"""
 display:
+  publication: "[Deep Gaze I [ICLR Workshop 2015]](https://arxiv.org/abs/1411.1045)"
   publication_date: "{date}"
   publication_date_source: "https://arxiv.org/abs/1411.1045"
 """)
@@ -108,6 +109,15 @@ display:
   publication_date: "2014"
 """))
     assert 'publication_date_source' in message
+
+
+def test_publication_date_without_a_publication_is_rejected(tmp_path):
+    message = rejection_message(write_config(tmp_path, MINIMAL + """
+display:
+  publication_date: "2014"
+  publication_date_source: "https://arxiv.org/abs/1411.1045"
+"""))
+    assert 'publication_date' in message and 'display.publication' in message
 
 
 def test_publication_date_source_must_be_a_url(tmp_path):

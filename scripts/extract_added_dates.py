@@ -708,9 +708,10 @@ def flow_section_end(lines, section):
 
 def insert_into_section(text, section, key, value, after=None):
     """`text` with `key: value` inserted into the mapping `section:` of a config. In a block mapping as
-    a line after the direct child `after` if given and present, else after the section's last line
-    (before trailing comment lines); in a flow mapping (`section: {...}`) as the last entry before the
-    closing brace. Nothing else changes: comments, key order and quoting survive."""
+    a line after the direct child `after` (and the more deeply indented lines its value continues on)
+    if given and present, else after the section's last line (before trailing comment lines); in a flow
+    mapping (`section: {...}`) as the last entry before the closing brace. Nothing else changes:
+    comments, key order and quoting survive."""
     lines = text.split('\n')
     flow_end = flow_section_end(lines, section)
     if flow_end is not None:
@@ -724,6 +725,11 @@ def insert_into_section(text, section, key, value, after=None):
         after_line = next((i for i in range(header + 1, last + 1) if re.match(rf'{" " * indent}{after}:(\s|$)', lines[i])), None)
         if after_line is not None:
             position = after_line
+            for i in range(after_line + 1, last + 1):  # a block scalar or a wrapped string continues further indented
+                if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= indent:
+                    break
+                if lines[i].strip():
+                    position = i
     lines.insert(position + 1, ' ' * indent + f'{key}: {value}')
     return '\n'.join(lines)
 

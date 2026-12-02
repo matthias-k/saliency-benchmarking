@@ -336,3 +336,106 @@ def test_cli_also_writes_the_review_markdown_when_asked(tmp_path):
     assert result.exit_code == 0, result.output
     assert review.read_text(encoding='utf-8').startswith('# Publication dates: review\n')
     assert '## UNISAL (`unisal`)\n\n- rows: MIT300 `2020-09-25_UNISAL`\n' in review.read_text(encoding='utf-8')
+
+
+# --- applying the reviewed worksheet -----------------------------------------------------------------
+
+DEEPGAZE_CONFIG = """dataset: MIT300
+model:
+  filename: deepgaze2.hdf5
+  name: DeepGazeII
+  id: deepgaze-ii
+  probabilistic: true
+public: true
+display:
+  name: "[DeepGaze II](https://deepgaze.bethgelab.org)"
+  publication: |-
+          Matthias Kümmerer et al. [Understanding Low- and High-Level Contributions to Fixation Prediction [ICCV 2017]](http://openaccess.thecvf.com/)
+  code: "[python (tensorflow)](https://deepgaze.bethgelab.org)"
+  added_to_leaderboard: "2019-10-24"
+"""
+
+COVSAL_CONFIG = """dataset: MIT300
+display: {code: '[matlab](http://web.cs.hacettepe.edu.tr/~erkut/projects/CovSal/saliency.zip)',
+  name: '[CovSal](http://web.cs.hacettepe.edu.tr/~erkut/projects/CovSal/)', publication: 'Erkut
+    Erdem, Aykut Erdem. [Visual saliency estimation [JoV 2013]](http://www.journalofvision.org/content/13/4/11.full.pdf+html)', added_to_leaderboard: "2019-10-24"}
+model: {filename: predictions, name: CVS, probabilistic: false, id: covsal}
+public: true
+"""
+
+
+def submission_with_config(directory, text):
+    directory.mkdir(parents=True)
+    (directory / 'config.yaml').write_text(text, encoding='utf-8')
+    return directory
+
+
+def dated_line(directory, publication_date, publication_date_source):
+    return worksheet_line('x', directory=str(directory), publication_date=publication_date, publication_date_source=publication_date_source)
+
+
+def test_apply_inserts_the_date_and_its_source_right_after_the_citation_and_changes_nothing_else(tmp_path):
+    directory = submission_with_config(tmp_path / 'initial' / 'DeepGazeII', DEEPGAZE_CONFIG)
+
+    report = worksheet.apply_worksheet([dated_line(directory, '2016-10-05', 'https://arxiv.org/abs/1610.01563')])
+
+    assert (directory / 'config.yaml').read_text(encoding='utf-8') == DEEPGAZE_CONFIG.replace(
+        '  code:', '  publication_date: "2016-10-05"\n  publication_date_source: "https://arxiv.org/abs/1610.01563"\n  code:')
+    assert report.inserted == [str(directory)]
+    assert report.unchanged == []
+
+
+def test_a_flow_style_display_gets_the_quoted_fields_before_its_closing_brace_and_a_second_run_changes_nothing(tmp_path):
+    directory = submission_with_config(tmp_path / 'SMILER' / 'CVS', COVSAL_CONFIG)
+    lines = [dated_line(directory, '2013-04-03', 'https://jov.arvojournals.org/article.aspx?articleid=2121580&a=b,c')]
+
+    worksheet.apply_worksheet(lines)
+    applied = (directory / 'config.yaml').read_text(encoding='utf-8')
+    again = worksheet.apply_worksheet(lines)
+
+    assert applied == COVSAL_CONFIG.replace(
+        'added_to_leaderboard: "2019-10-24"}',
+        'added_to_leaderboard: "2019-10-24", publication_date: "2013-04-03", '
+        'publication_date_source: "https://jov.arvojournals.org/article.aspx?articleid=2121580&a=b,c"}')
+    assert (directory / 'config.yaml').read_text(encoding='utf-8') == applied
+    assert again.inserted == [] and again.unchanged == [str(directory)]
+
+
+def test_apply_refuses_a_config_that_carries_another_date_naming_the_directory_and_writes_nothing(tmp_path):
+    carrying = DEEPGAZE_CONFIG.replace('  code:', '  publication_date: "2017"\n  publication_date_source: "https://arxiv.org/abs/1610.01563"\n  code:')
+    directory = submission_with_config(tmp_path / 'initial' / 'DeepGazeII', carrying)
+
+    with pytest.raises(worksheet.WorksheetError) as excinfo:
+        worksheet.apply_worksheet([dated_line(directory, '2016-10-05', 'https://arxiv.org/abs/1610.01563')])
+
+    assert str(directory) in str(excinfo.value) and "'2017'" in str(excinfo.value)
+    assert (directory / 'config.yaml').read_text(encoding='utf-8') == carrying
+
+
+def test_cli_applies_a_reviewed_worksheet_and_reports_the_configs(tmp_path):
+    deepgaze = submission_with_config(tmp_path / 'initial' / 'DeepGazeII', DEEPGAZE_CONFIG)
+    covsal = submission_with_config(tmp_path / 'SMILER' / 'CVS', COVSAL_CONFIG)
+    reviewed = tmp_path / 'worksheet.csv'
+    worksheet.write_worksheet([dated_line(deepgaze, '2016-10-05', 'https://arxiv.org/abs/1610.01563'),
+                               dated_line(covsal, '2013-04-03', 'https://jov.arvojournals.org/article.aspx?articleid=2121580')], reviewed)
+
+    result = CliRunner().invoke(worksheet.main, ['--apply', str(reviewed)])
+
+    assert result.exit_code == 0, result.output
+    assert 'publication_date and publication_date_source inserted into 2 configs, 0 carried them already' in result.output
+    assert f'  {deepgaze}\n' in result.output and f'  {covsal}\n' in result.output
+    assert 'publication_date: "2013-04-03"' in (covsal / 'config.yaml').read_text(encoding='utf-8')
+
+
+def test_cli_apply_fails_loud_naming_the_directory_and_writes_no_worksheet(tmp_path):
+    carrying = DEEPGAZE_CONFIG.replace('  code:', '  publication_date: "2017"\n  publication_date_source: "https://arxiv.org/abs/1610.01563"\n  code:')
+    deepgaze = submission_with_config(tmp_path / 'initial' / 'DeepGazeII', carrying)
+    reviewed = tmp_path / 'worksheet.csv'
+    worksheet.write_worksheet([dated_line(deepgaze, '2016-10-05', 'https://arxiv.org/abs/1610.01563')], reviewed)
+    before = reviewed.read_text(encoding='utf-8')
+
+    result = CliRunner().invoke(worksheet.main, ['--apply', str(reviewed)])
+
+    assert result.exit_code != 0
+    assert f'{deepgaze}: display.publication_date is' in result.output
+    assert reviewed.read_text(encoding='utf-8') == before
