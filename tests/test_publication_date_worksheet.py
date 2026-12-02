@@ -114,7 +114,11 @@ def test_seed_dates_are_read_from_the_notebook_cell_that_defines_the_models(tmp_
 
 
 def worksheet_line(model_id, seed_date='', **fields):
-    return dict({column: '' for column in worksheet.COLUMNS}, model_id=model_id, seed_date=seed_date, **fields)
+    """A worksheet line of `model_id`; like every line it has a citation, unless `fields` gives another."""
+    line = dict({column: '' for column in worksheet.COLUMNS}, model_id=model_id, seed_date=seed_date,
+                citation=f'[{model_id} [Venue 2020]](https://example.org/{model_id})')
+    line.update(fields)
+    return line
 
 
 def test_research_is_copied_to_every_line_of_the_model_with_its_precision_and_the_seed_check():

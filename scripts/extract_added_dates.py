@@ -725,11 +725,11 @@ def insert_into_section(text, section, key, value, after=None):
         after_line = next((i for i in range(header + 1, last + 1) if re.match(rf'{" " * indent}{after}:(\s|$)', lines[i])), None)
         if after_line is not None:
             position = after_line
-            for i in range(after_line + 1, last + 1):  # a block scalar or a wrapped string continues further indented
-                if lines[i].strip() and len(lines[i]) - len(lines[i].lstrip()) <= indent:
+            for line_index in range(after_line + 1, last + 1):  # a block scalar or a wrapped string continues further indented
+                if lines[line_index].strip() and len(lines[line_index]) - len(lines[line_index].lstrip()) <= indent:
                     break
-                if lines[i].strip():
-                    position = i
+                if lines[line_index].strip():
+                    position = line_index
     lines.insert(position + 1, ' ' * indent + f'{key}: {value}')
     return '\n'.join(lines)
 

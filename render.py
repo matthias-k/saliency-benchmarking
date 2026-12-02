@@ -19,16 +19,16 @@ if __name__ == '__main__':
     # the changelog by month, newest first; the landing page shows the latest six months that have entries
     months = changelog_months(data['changelog'], leaderboards)
 
-    def results_page(dataset):
+    def leaderboard_page(dataset):
         """A leaderboard's rows and its state-of-the-art chart, derived from the rows up to the build date."""
         return dict(leaderboards[dataset], chart_drawing=chart_drawing(leaderboards[dataset], now.date()))
 
     contexts = [
         ('index.html', {'leaderboards': leaderboards, 'changelog_months': months[:6]}),
         ('changelog.html', {'changelog_months': months}),
-        ('results.html', results_page('MIT300')),
-        ('results_CAT2000.html', results_page('CAT2000')),
-        ('results_COCO-Freeview.html', results_page('COCO-Freeview')),
+        ('results.html', leaderboard_page('MIT300')),
+        ('results_CAT2000.html', leaderboard_page('CAT2000')),
+        ('results_COCO-Freeview.html', leaderboard_page('COCO-Freeview')),
     ]
 
 

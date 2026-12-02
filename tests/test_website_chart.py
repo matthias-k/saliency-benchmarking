@@ -13,12 +13,12 @@ METRIC_NAMES = ['IG', 'AUC', 'KLDiv']
 BUILD_DATE = date(2026, 12, 2)
 
 
-def model_row(model_id, added='2026-11-01', published=None, name=None, probabilistic=False, baseline=None, public=True, **scores):
+def model_row(model_id, added='2026-11-01', publication_date=None, name=None, probabilistic=False, baseline=None, public=True, **scores):
     """A leaderboard row of data.json reduced to what the chart reads: the scores, the name and the config."""
     return dict({metric: None for metric in METRIC_NAMES}, **scores, name=name or model_id.upper(), directory=f'submissions/{model_id}', versions=[], config={
         'public': public,
         'model': {'id': model_id, 'probabilistic': probabilistic, 'baseline': baseline},
-        'display': {'name': None, 'publication_date': published, 'added_to_leaderboard': added},
+        'display': {'name': None, 'publication_date': publication_date, 'added_to_leaderboard': added},
     })
 
 
@@ -33,10 +33,10 @@ def dots(view):
 
 def test_a_model_sits_at_the_earlier_of_its_publication_date_and_added_partial_dates_on_the_first_day_of_their_period():
     views = chart_views(leaderboard(
-        model_row('ittikoch', published='1998-11', added='2019-10-24', AUC=0.54),
-        model_row('aim', published='2005', added='2019-10-24', AUC=0.78),
+        model_row('ittikoch', publication_date='1998-11', added='2019-10-24', AUC=0.54),
+        model_row('aim', publication_date='2005', added='2019-10-24', AUC=0.78),
         model_row('clueify', added='2020-07-01', AUC=0.80),                           # no publication
-        model_row('late-preprint', published='2022-02-01', added='2021-12-24', AUC=0.81),
+        model_row('late-preprint', publication_date='2022-02-01', added='2021-12-24', AUC=0.81),
     ), BUILD_DATE)
 
     view = views['AUC']['all']
@@ -64,17 +64,17 @@ def envelope(view):
 
 def test_the_envelope_is_the_best_score_so_far_a_minimum_for_kldiv_and_on_one_day_the_better_model_first():
     views = chart_views(leaderboard(
-        model_row('gbvs', name='Graph-Based Visual Saliency (GBVS)', published='2006-12-04', AUC=0.81, KLDiv=1.27),
-        model_row('ittikoch', name='Itti & Koch', published='1998-11-30', AUC=0.75, KLDiv=0.96),
-        model_row('aim', name='AIM', published='2005-12-05', AUC=0.77, KLDiv=1.03),
-        model_row('salicon', name='SALICON', published='2015-12-11', AUC=0.87, KLDiv=0.54),
-        model_row('salicon-twin', name='SALICON twin', published='2015-12-11', AUC=0.86, KLDiv=0.50),
-        model_row('equal', name='Equal to SALICON', published='2016-01-01', AUC=0.87, KLDiv=0.50),
+        model_row('gbvs', name='Graph-Based Visual Saliency (GBVS)', publication_date='2006-12-04', AUC=0.81, KLDiv=1.27),
+        model_row('ittikoch', name='Itti & Koch', publication_date='1998-11-30', AUC=0.75, KLDiv=0.96),
+        model_row('aim', name='AIM', publication_date='2005-12-05', AUC=0.77, KLDiv=1.03),
+        model_row('salicon', name='SALICON', publication_date='2015-12-11', AUC=0.87, KLDiv=0.54),
+        model_row('salicon-twin', name='SALICON twin', publication_date='2015-12-11', AUC=0.86, KLDiv=0.50),
+        model_row('equal', name='Equal to SALICON', publication_date='2016-01-01', AUC=0.87, KLDiv=0.50),
     ), BUILD_DATE)
 
     assert envelope(views['AUC']['all']) == [('Itti & Koch', 0.75), ('AIM', 0.77), ('GBVS', 0.81), ('SALICON', 0.87)]
     assert envelope(views['KLDiv']['all']) == [('Itti & Koch', 0.96), ('SALICON twin', 0.50)]
-    assert views['KLDiv']['all']['reverse'] is True and views['AUC']['all']['reverse'] is False
+    assert views['KLDiv']['all']['lower_is_better'] is True and views['AUC']['all']['lower_is_better'] is False
 
 
 BUILD_X = 2026 + 335 / 365  # 2026-12-02
@@ -82,10 +82,10 @@ BUILD_X = 2026 + 335 / 365  # 2026-12-02
 
 def test_all_years_run_from_the_first_model_and_the_last_five_years_carry_the_best_earlier_model_in_at_the_left_edge():
     views = chart_views(leaderboard(
-        model_row('ittikoch', name='Itti & Koch', published='1998-11-30', AUC=0.75),
-        model_row('old-best', name='Old best', published='2019-01-01', AUC=0.88),
-        model_row('recent-worse', name='Recent worse', published='2023-03-01', AUC=0.86),
-        model_row('recent-best', name='Recent best', published='2025-05-15', AUC=0.89),
+        model_row('ittikoch', name='Itti & Koch', publication_date='1998-11-30', AUC=0.75),
+        model_row('old-best', name='Old best', publication_date='2019-01-01', AUC=0.88),
+        model_row('recent-worse', name='Recent worse', publication_date='2023-03-01', AUC=0.86),
+        model_row('recent-best', name='Recent best', publication_date='2025-05-15', AUC=0.89),
     ), BUILD_DATE)
 
     all_years, recent = views['AUC']['all'], views['AUC']['recent']
@@ -108,10 +108,10 @@ def test_the_ceiling_is_the_gold_standard_the_floor_the_centerbias_a_far_referen
     ), BUILD_DATE)
 
     auc, kldiv = views['AUC']['all'], views['KLDiv']['all']
-    assert auc['refs'] == [{'role': 'gold_standard', 'label': 'Gold standard', 'score': 0.88}, {'role': 'centerbias', 'label': 'Center bias', 'score': 0.78}]
-    assert auc['offscale_refs'] == []
-    assert kldiv['refs'] == []  # the gold standard has no KLDiv; the center bias is further than half the dots' span (0.1) away
-    assert kldiv['offscale_refs'] == [{'role': 'centerbias', 'label': 'Center bias', 'score': 0.95}]
+    assert auc['references'] == [{'role': 'gold_standard', 'label': 'Gold standard', 'score': 0.88}, {'role': 'centerbias', 'label': 'Center bias', 'score': 0.78}]
+    assert auc['off_scale_references'] == []
+    assert kldiv['references'] == []  # the gold standard has no KLDiv; the center bias is further than half the dots' span (0.1) away
+    assert kldiv['off_scale_references'] == [{'role': 'centerbias', 'label': 'Center bias', 'score': 0.95}]
     # the dots and the drawn lines take 79 % of the height: 14 % padding on the better side for the labels, 7 % on the other
     assert auc['y_range'] == pytest.approx([0.78 - 0.07 * 0.10 / 0.79, 0.88 + 0.14 * 0.10 / 0.79])
     assert kldiv['y_range'] == pytest.approx([0.40 - 0.14 * 0.20 / 0.79, 0.60 + 0.07 * 0.20 / 0.79])
@@ -119,9 +119,9 @@ def test_the_ceiling_is_the_gold_standard_the_floor_the_centerbias_a_far_referen
 
 def test_the_y_range_holds_the_carried_best_score_and_a_view_with_one_dot_or_none_still_has_one():
     views = chart_views(leaderboard(
-        model_row('old-best', published='2019-01-01', AUC=0.88),
-        model_row('recent-worse', published='2023-03-01', AUC=0.86),
-        model_row('probabilistic', published='2019-06-01', IG=0.9),
+        model_row('old-best', publication_date='2019-01-01', AUC=0.88),
+        model_row('recent-worse', publication_date='2023-03-01', AUC=0.86),
+        model_row('probabilistic', publication_date='2019-06-01', IG=0.9),
     ), BUILD_DATE)
 
     assert views['AUC']['recent']['y_range'] == pytest.approx([0.86 - 0.07 * 0.02 / 0.79, 0.88 + 0.14 * 0.02 / 0.79])
@@ -134,16 +134,16 @@ def test_the_y_range_holds_the_carried_best_score_and_a_view_with_one_dot_or_non
 
 def labelled_view(range_name='all', **baseline_scores):
     """The AUC view of a leaderboard with three state-of-the-art steps since 1998, the gold standard and the centerbias."""
-    rows = [model_row('ittikoch', name='IttiKoch', published='1998-11-30', AUC=0.80),
-            model_row('deepgaze-i', name='DeepGaze I', published='2014-11-04', AUC=0.84),
-            model_row('deepgaze-msdb', name='DeepGaze MSDB', published='2025-05-15', AUC=0.89)]
+    rows = [model_row('ittikoch', name='IttiKoch', publication_date='1998-11-30', AUC=0.80),
+            model_row('deepgaze-i', name='DeepGaze I', publication_date='2014-11-04', AUC=0.84),
+            model_row('deepgaze-msdb', name='DeepGaze MSDB', publication_date='2025-05-15', AUC=0.89)]
     rows += [model_row(kind, baseline=kind, AUC=score) for kind, score in dict({'gold_standard': 0.90, 'centerbias': 0.78}, **baseline_scores).items()]
     return chart_views(leaderboard(*rows), BUILD_DATE)['AUC'][range_name]
 
 
 def where(label):
     """(text, where on x, text anchor): `at its point` for a label at a model's x, else the plot edge."""
-    return (label['text'], label['x'] if isinstance(label['x'], str) else 'at its point', label['anchor'])
+    return (label.text, label.x if isinstance(label.x, str) else 'at its point', label.anchor)
 
 
 def test_the_newest_step_is_labelled_first_then_ceiling_and_floor_at_the_left_end_then_the_older_steps():
@@ -156,12 +156,12 @@ def test_the_newest_step_is_labelled_first_then_ceiling_and_floor_at_the_left_en
         ('DeepGaze I', 'at its point', 'end'),
         ('IttiKoch', 'at its point', 'start'),           # at the plot's left edge: above-right
     ]
-    assert labels[0]['bold'] and not labels[1]['bold']
-    assert labels[1]['dy'] < 0  # the ceiling's label above its line
+    assert labels[0].bold and not labels[1].bold
+    assert labels[1].dy < 0  # the ceiling's label above its line
 
 
 def test_a_label_that_fits_nowhere_is_dropped_its_hover_label_remains():
-    texts = [label['text'] for label in place_labels(labelled_view(), width=110, height=238)]
+    texts = [label.text for label in place_labels(labelled_view(), width=110, height=238)]
 
     assert 'Gold standard 0.9000' not in texts and 'Center bias 0.7800' not in texts  # wider than the plot
     assert 'DeepGaze MSDB' in texts
@@ -171,5 +171,5 @@ def test_an_off_scale_reference_is_a_note_at_the_bottom_edge_and_a_carried_step_
     labels = place_labels(labelled_view('recent', centerbias=0.13), width=466, height=238)
 
     assert ('Center bias 0.1300 (off scale)', 'right', 'end') in [where(label) for label in labels]
-    assert next(label for label in labels if label['text'].endswith('(off scale)'))['score'] is None  # the bottom edge
+    assert next(label for label in labels if label.text.endswith('(off scale)')).score is None  # the bottom edge
     assert ('DeepGaze I', 'left', 'start') in [where(label) for label in labels]

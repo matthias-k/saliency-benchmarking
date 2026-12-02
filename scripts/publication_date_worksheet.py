@@ -170,20 +170,22 @@ def seed_check(seed_date, publication_date):
     return 'agrees' if seed_date[:len(publication_date)] == publication_date else 'differs'
 
 
-def validated_research(research):
-    """{model id: research row} from the rows of the research CSV; a date or source the config schema would
-    reject, a source without a date, a model without a date and without a note, and a model researched
-    twice are errors."""
+def validated_research(research, citation_by_model_id):
+    """{model id: research row} from the rows of the research CSV, each validated as the display section of its
+    model with the citation of its worksheet lines (`citation_by_model_id`); a model without a worksheet line, a
+    date or source the config schema would reject, a source without a date, a model without a date and without
+    a note, and a model researched twice are errors."""
     research_by_model_id = {}
     for research_row in research:
         model_id = research_row['model_id']
         if model_id in research_by_model_id:
             raise WorksheetError(f'{model_id}: researched twice')
-        # the schema's optional keys take their default when absent, not when None; research is for a model with a
-        # worksheet line, which has a citation (the schema refuses a publication date without one)
+        if model_id not in citation_by_model_id:
+            raise WorksheetError(f'{model_id}: researched, but no worksheet line has this model id')
+        # the schema's optional keys take their default when absent, not when None
         dated_fields = {key: research_row[key] for key in ('publication_date', 'publication_date_source') if research_row[key]}
         try:
-            display_schema.validate(dict(dated_fields, publication='(the citation of the worksheet line)'))
+            display_schema.validate(dict(dated_fields, publication=citation_by_model_id[model_id]))
         except schema.SchemaError as error:
             raise WorksheetError(f'{model_id}: {error}') from error
         if not research_row['publication_date']:
@@ -199,11 +201,7 @@ def merge_research(lines, research):
     """The worksheet lines with the research columns of their model id filled in (`research`: one row per
     model id with `RESEARCH_COLUMNS`), the precision of the date and the seed check. Research for a model
     without a line is an error."""
-    research_by_model_id = validated_research(research)
-    model_ids = {line['model_id'] for line in lines}
-    for model_id in research_by_model_id:
-        if model_id not in model_ids:
-            raise WorksheetError(f'{model_id}: researched, but no worksheet line has this model id')
+    research_by_model_id = validated_research(research, {line['model_id']: line['citation'] for line in lines})
     merged = []
     for line in lines:
         research_row = research_by_model_id.get(line['model_id'])

@@ -6,6 +6,7 @@ Kept free of dependencies like `website_data.py`: `render.py` runs outside the c
 from datetime import date
 import math
 import re
+from typing import NamedTuple, Optional, Union
 
 from saliency_benchmarking.website_data import added_to_leaderboard_of, baseline_kind_of, is_baseline_row, model_id_of, plain_name
 
@@ -41,8 +42,8 @@ def model_points(leaderboard):
             continue
         added = date_of(added_to_leaderboard_of(row))
         publication_date = row['config']['display']['publication_date']
-        published = date_of(publication_date) if publication_date else None
-        day, date_kind = (published, 'published') if published is not None and published < added else (added, 'added')
+        publication_day = date_of(publication_date) if publication_date else None
+        day, date_kind = (publication_day, 'published') if publication_day is not None and publication_day < added else (added, 'added')
         points.append({'id': model_id_of(row), 'name': plain_name(row), 'x': decimal_year(day), 'date': day.isoformat(),
                        'date_kind': date_kind, 'probabilistic': row['config']['model']['probabilistic'], 'row': row})
     return points
@@ -55,7 +56,7 @@ def short_label(name):
     return match.group(1) if match else name
 
 
-def lower_is_better(leaderboard, metric):
+def is_lower_better(leaderboard, metric):
     """KLDiv: the table sorts it ascending first."""
     return leaderboard['metrics'][metric]['sortInitialOrder'] == 'asc'
 
@@ -70,8 +71,8 @@ def best_so_far(dots, lower_is_better):
     return envelope
 
 
-def reference_scores(leaderboard):
-    """{baseline kind: its public row} of the drawn reference lines."""
+def reference_rows(leaderboard):
+    """{baseline kind: its public row} of the leaderboard's baselines."""
     return {baseline_kind_of(row): row for row in leaderboard['rows'] if row['config']['public'] and is_baseline_row(row)}
 
 
@@ -100,22 +101,22 @@ def y_range_and_references(scores, references, lower_is_better):
 def chart_views(leaderboard, build_date):
     """Everything the chart of `leaderboard` (`data.json`'s {'rows', 'metric_names', 'metrics'}) draws, per
     metric and range: `views[metric][range]`, with `x_range` (decimal years; `all` from the first model,
-    `recent` the five years before `build_date`, both to `build_date` and padded), `reverse` (lower is
-    better: the axis is flipped, better is up on every metric), `dots` (one per model with the metric in
-    the range), `envelope` (the best score so far; in `recent` the best model from before the range
-    enters at its left edge, `carried`), `refs` (the ceiling and floor lines: the gold standard and the
-    centerbias, where the baseline has the metric), `offscale_refs` (those too far outside the scores to
-    draw) and `y_range`."""
+    `recent` the five years before `build_date`, both to `build_date` and padded), `lower_is_better` (the
+    axis is flipped: better is up on every metric), `dots` (one per model with the metric in the range),
+    `envelope` (the best score so far; in `recent` the best model from before the range enters at its left
+    edge, `carried`), `references` (the ceiling and floor lines: the gold standard and the centerbias, where
+    the baseline has the metric), `off_scale_references` (those too far outside the scores to draw) and
+    `y_range`."""
     points = model_points(leaderboard)
-    baselines = reference_scores(leaderboard)
+    baselines = reference_rows(leaderboard)
     build_x = decimal_year(build_date)
     views = {}
     for metric in leaderboard['metric_names']:
-        reverse = lower_is_better(leaderboard, metric)
+        lower_is_better = is_lower_better(leaderboard, metric)
         dots = [{'id': point['id'], 'name': point['name'], 'x': point['x'], 'date': point['date'], 'date_kind': point['date_kind'],
                  'score': point['row'][metric], 'probabilistic': point['probabilistic']} for point in points if point['row'][metric] is not None]
-        dots.sort(key=lambda dot: (dot['x'], dot['score'] if reverse else -dot['score']))
-        envelope = best_so_far(dots, reverse)
+        dots.sort(key=lambda dot: (dot['x'], dot['score'] if lower_is_better else -dot['score']))
+        envelope = best_so_far(dots, lower_is_better)
         references = [{'role': role, 'label': label, 'score': baselines[role][metric]}
                       for role, label in REFERENCE_LINES if role in baselines and baselines[role][metric] is not None]
         views[metric] = {}
@@ -131,17 +132,36 @@ def chart_views(leaderboard, build_date):
             if earlier:  # the best model from before the range enters at its left edge
                 steps.insert(0, dict(earlier[-1], x=x_range[0], carried=True))
             dots_in_range = [dot for dot in dots if dot['x'] >= start]
-            y_range, drawn, off_scale = y_range_and_references([point['score'] for point in dots_in_range + steps], references, reverse)
+            y_range, drawn, off_scale = y_range_and_references([point['score'] for point in dots_in_range + steps], references, lower_is_better)
             views[metric][range_name] = {
                 'x_range': x_range,
                 'y_range': y_range,
-                'reverse': reverse,
+                'lower_is_better': lower_is_better,
                 'dots': dots_in_range,
                 'envelope': steps,
-                'refs': drawn,
-                'offscale_refs': off_scale,
+                'references': drawn,
+                'off_scale_references': off_scale,
             }
     return views
+
+
+def x_fraction(view, x):
+    """Where data x (or the plot edge `left`/`right`) lies across the plot of `view`, from 0 (left) to 1 (right)."""
+    if x == 'left':
+        return 0.0
+    if x == 'right':
+        return 1.0
+    x_start, x_end = view['x_range']
+    return (x - x_start) / (x_end - x_start)
+
+
+def y_fraction(view, score):
+    """Where `score` (None: the bottom edge) lies down the plot of `view`, from 0 (top) to 1 (bottom); better is up."""
+    if score is None:
+        return 1.0
+    y_low, y_high = view['y_range']
+    fraction_from_low = (score - y_low) / (y_high - y_low)
+    return fraction_from_low if view['lower_is_better'] else 1 - fraction_from_low
 
 
 # --- permanent labels ------------------------------------------------------------------------------
@@ -153,6 +173,19 @@ LABEL_FONT_PX = 13
 DOT_RADIUS_PX = 5  # the dot (4 px) and its stroke, for the overlap test
 
 
+class LabelCandidate(NamedTuple):
+    """One position a permanent label may take: its text's baseline at `x` (data x or the plot edge `left`/
+    `right`) and `score` (None: the bottom edge), shifted by `dx`, `dy` px."""
+    text: str
+    x: Union[float, str]
+    dx: int
+    score: Optional[float]
+    dy: int
+    anchor: str        # text-anchor: `start` (the text runs right of x) or `end` (left of it)
+    bold: bool         # an envelope step (bold) rather than a reference line
+    avoid_dots: bool   # the position is refused where the text would cover a dot
+
+
 def text_width(text, bold=False):
     """The estimated width in px of `text` in Source Sans 3 at 13 px."""
     width = sum(7.6 if character.isupper() or character.isdigit() else 3.2 if character in ' .,-()' else 6.3 for character in text)
@@ -160,28 +193,26 @@ def text_width(text, bold=False):
 
 
 def label_candidates(view):
-    """Per label, in the order they are placed, its candidate positions in order of preference:
-    (text, x, dx, score, dy, anchor, bold, check_dots), with x a data x or the plot edge `left`/`right`,
-    score None for the bottom edge, and dx/dy the px offsets of the text's baseline. The newest step of the
-    envelope first (the state of the art), then the reference lines (left end, else right end; the ceiling
-    above its line, else below, the floor below, else above), the off-scale notes (bottom edge, right, else
-    left), then the older steps newest first. A step is labelled above-left of its point, which no dot can
-    occupy (nothing earlier was better), else above-right; a carried step at the left edge only."""
+    """Per label, in the order they are placed, its `LabelCandidate`s in order of preference. The newest
+    step of the envelope first (the state of the art), then the reference lines (left end, else right end;
+    the ceiling above its line, else below, the floor below, else above), the off-scale notes (bottom edge,
+    right, else left), then the older steps newest first. A step is labelled above-left of its point, which
+    no dot can occupy (nothing earlier was better), else above-right; a carried step at the left edge only."""
     def step_label(point):
         if point.get('carried'):
-            return [(point['label'], 'left', 4, point['score'], -8, 'start', True, False)]
-        return [(point['label'], point['x'], -6, point['score'], -8, 'end', True, False),
-                (point['label'], point['x'], 6, point['score'], -8, 'start', True, True)]
+            return [LabelCandidate(point['label'], 'left', 4, point['score'], -8, 'start', bold=True, avoid_dots=False)]
+        return [LabelCandidate(point['label'], point['x'], -6, point['score'], -8, 'end', bold=True, avoid_dots=False),
+                LabelCandidate(point['label'], point['x'], 6, point['score'], -8, 'start', bold=True, avoid_dots=True)]
 
     newest_first = list(reversed(view['envelope']))
     candidates = [step_label(point) for point in newest_first[:1]]
-    for reference in view['refs']:
+    for reference in view['references']:
         above, below = -5, 15
         offsets = (above, below) if reference['role'] == 'gold_standard' else (below, above)
-        candidates.append([(f'{reference["label"]} {reference["score"]:.4f}', edge, dx, reference['score'], dy, anchor, False, True)
+        candidates.append([LabelCandidate(f'{reference["label"]} {reference["score"]:.4f}', edge, dx, reference['score'], dy, anchor, bold=False, avoid_dots=True)
                            for dy in offsets for edge, dx, anchor in (('left', 4, 'start'), ('right', -4, 'end'))])
-    for reference in view['offscale_refs']:
-        candidates.append([(f'{reference["label"]} {reference["score"]:.4f} (off scale)', edge, dx, None, -6, anchor, False, True)
+    for reference in view['off_scale_references']:
+        candidates.append([LabelCandidate(f'{reference["label"]} {reference["score"]:.4f} (off scale)', edge, dx, None, -6, anchor, bold=False, avoid_dots=True)
                            for edge, dx, anchor in (('right', -4, 'end'), ('left', 4, 'start'))])
     candidates += [step_label(point) for point in newest_first[1:]]
     return candidates
@@ -192,37 +223,26 @@ def boxes_overlap(box, other):
 
 
 def place_labels(view, width, height):
-    """The permanent labels of `view` laid out for a plot of `width` x `height` px: per placed label its
-    `text`, `x` (data x or `left`/`right`), `dx`, `score` (None: the bottom edge), `dy`, `anchor` and `bold`."""
-    def px(x):
-        if x == 'left':
-            return 0
-        if x == 'right':
-            return width
-        return (x - view['x_range'][0]) / (view['x_range'][1] - view['x_range'][0]) * width
-
-    def py(score):
-        if score is None:
-            return height
-        fraction = (score - view['y_range'][0]) / (view['y_range'][1] - view['y_range'][0])
-        return (fraction if view['reverse'] else 1 - fraction) * height
-
-    dot_boxes = [(px(dot['x']) - DOT_RADIUS_PX, py(dot['score']) - DOT_RADIUS_PX, px(dot['x']) + DOT_RADIUS_PX, py(dot['score']) + DOT_RADIUS_PX)
-                 for dot in view['dots']]
+    """The permanent labels of `view` laid out for a plot of `width` x `height` px: the `LabelCandidate`
+    each placed label takes, in placement order."""
+    dot_boxes = []
+    for dot in view['dots']:
+        dot_x, dot_y = x_fraction(view, dot['x']) * width, y_fraction(view, dot['score']) * height
+        dot_boxes.append((dot_x - DOT_RADIUS_PX, dot_y - DOT_RADIUS_PX, dot_x + DOT_RADIUS_PX, dot_y + DOT_RADIUS_PX))
     placed_boxes, labels = [], []
     for candidates in label_candidates(view):
-        for text, x, dx, score, dy, anchor, bold, check_dots in candidates:
-            text_px = text_width(text, bold)
-            left = px(x) + dx - (text_px if anchor == 'end' else 0)
-            baseline = py(score) + dy
+        for candidate in candidates:
+            text_px = text_width(candidate.text, candidate.bold)
+            left = x_fraction(view, candidate.x) * width + candidate.dx - (text_px if candidate.anchor == 'end' else 0)
+            baseline = y_fraction(view, candidate.score) * height + candidate.dy
             box = (left, baseline - LABEL_FONT_PX, left + text_px, baseline + 2)
             inside = box[0] >= 0 and box[2] <= width and box[1] >= 0 and box[3] <= height
             if not inside or any(boxes_overlap(box, placed) for placed in placed_boxes):
                 continue
-            if check_dots and any(boxes_overlap(box, dot_box) for dot_box in dot_boxes):
+            if candidate.avoid_dots and any(boxes_overlap(box, dot_box) for dot_box in dot_boxes):
                 continue
             placed_boxes.append(box)
-            labels.append({'text': text, 'x': x, 'dx': dx, 'score': score, 'dy': dy, 'anchor': anchor, 'bold': bold})
+            labels.append(candidate)
             break
     return labels
 
@@ -236,7 +256,7 @@ def place_labels(view, width, height):
 DEFAULT_METRIC = 'AUC'  # most of the older models are not probabilistic and have no IG (user, 2026-11-06)
 RANGE_TITLES = {'all': 'All years', 'recent': f'Last {RECENT_YEARS} years'}
 # (tier, smallest viewport in px, plot width, plot height): the container minus its gutter and the 44 px y axis;
-# the frame (260 px, 220 px below 576 px) minus 22 px for the year labels
+# the frame (260 px, 220 px below 576 px) minus 22 px for the year labels. The viewports are master.css's media queries.
 TIERS = [
     ('t0', 360, 286, 198),
     ('t1', 576, 466, 238),
@@ -270,43 +290,36 @@ def year_ticks(x_range, width):
 
 def view_drawing(metric, range_name, view):
     """The SVG primitives of one view, in plot percentages."""
-    x0, x1 = view['x_range']
-    y0, y1 = view['y_range']
+    def percent_x(x):
+        return f'{x_fraction(view, x) * 100:.3f}%'
 
-    def fx(x):
-        if x == 'left':
-            return '0'
-        if x == 'right':
-            return '100%'
-        return f'{(x - x0) / (x1 - x0) * 100:.3f}%'
+    def percent_y(score):
+        return f'{y_fraction(view, score) * 100:.3f}%'
 
-    def fy(score):
-        if score is None:
-            return '100%'
-        fraction = (score - y0) / (y1 - y0)
-        return f'{(fraction if view["reverse"] else 1 - fraction) * 100:.3f}%'
-
-    ticks, decimals = nice_ticks(y0, y1)
+    ticks, decimals = nice_ticks(*view['y_range'])
     envelope = view['envelope']
     segments = []  # the step line: along each best score to the next step, then up (or down) to it, then to the right end
     for point, next_point in zip(envelope, envelope[1:]):
-        segments += [(point['x'], point['score'], next_point['x'], point['score']), (next_point['x'], point['score'], next_point['x'], next_point['score'])]
+        segments += [(point['x'], point['score'], next_point['x'], point['score']),
+                     (next_point['x'], point['score'], next_point['x'], next_point['score'])]
     if envelope:
-        segments.append((envelope[-1]['x'], envelope[-1]['score'], x1, envelope[-1]['score']))
+        segments.append((envelope[-1]['x'], envelope[-1]['score'], 'right', envelope[-1]['score']))
     return {
         'metric': metric,
         'range': range_name,
         'hidden': (metric, range_name) != (DEFAULT_METRIC, 'all'),
-        'y_ticks': [{'y': fy(tick), 'text': f'{tick:.{decimals}f}'} for tick in ticks],
-        'refs': [{'y': fy(reference['score'])} for reference in view['refs']],
-        'envelope': [{'x1': fx(ax), 'y1': fy(ay), 'x2': fx(bx), 'y2': fy(by)} for ax, ay, bx, by in segments],
-        'dots': [{'kind': 'prob' if dot['probabilistic'] else 'map', 'cx': fx(dot['x']), 'cy': fy(dot['score']),
+        'y_ticks': [{'y': percent_y(tick), 'text': f'{tick:.{decimals}f}'} for tick in ticks],
+        'references': [{'y': percent_y(reference['score'])} for reference in view['references']],
+        'envelope': [{'x1': percent_x(from_x), 'y1': percent_y(from_score), 'x2': percent_x(to_x), 'y2': percent_y(to_score)}
+                     for from_x, from_score, to_x, to_score in segments],
+        'dots': [{'css_class': 'prob' if dot['probabilistic'] else 'map', 'cx': percent_x(dot['x']), 'cy': percent_y(dot['score']),
                   'title': f'{dot["name"]}\n{metric} {dot["score"]:.4f}\n{dot["date_kind"]} {dot["date"]}'} for dot in view['dots']],
         'tiers': [{
             'name': tier,
-            'x_ticks': [{'x': fx(year), 'text': str(year)} for year in year_ticks(view['x_range'], width)],
-            'labels': [{'kind': 'env-label' if label['bold'] else 'ref-label', 'x': fx(label['x']), 'dx': label['dx'], 'y': fy(label['score']),
-                        'dy': label['dy'], 'anchor': label['anchor'], 'text': label['text']} for label in place_labels(view, width, height)],
+            'x_ticks': [{'x': percent_x(year), 'text': str(year)} for year in year_ticks(view['x_range'], width)],
+            'labels': [{'css_class': 'env-label' if label.bold else 'ref-label', 'x': percent_x(label.x), 'dx': label.dx,
+                        'y': percent_y(label.score), 'dy': label.dy, 'anchor': label.anchor, 'text': label.text}
+                       for label in place_labels(view, width, height)],
         } for tier, _, width, height in TIERS],
     }
 

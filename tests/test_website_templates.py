@@ -98,15 +98,15 @@ def render_chart(drawing):
     return environment.from_string('{% from "_chart.html" import chart %}{{ chart(drawing) }}').render(drawing=drawing)
 
 
-def chart_row(model_id, name, probabilistic=False, baseline=None, published=None, **scores):
+def chart_row(model_id, name, probabilistic=False, baseline=None, publication_date=None, **scores):
     return dict({'IG': None, 'AUC': None}, **scores, name=name, directory=f'submissions/{model_id}', versions=[], config={
         'public': True, 'model': {'id': model_id, 'probabilistic': probabilistic, 'baseline': baseline},
-        'display': {'name': None, 'publication_date': published, 'added_to_leaderboard': '2026-11-01'}})
+        'display': {'name': None, 'publication_date': publication_date, 'added_to_leaderboard': '2026-11-01'}})
 
 
 def small_chart():
-    rows = [chart_row('deepgaze-ii', 'DeepGaze II', probabilistic=True, published='2016-10-05', IG=0.93, AUC=0.88),
-            chart_row('ittikoch', 'Itti & Koch', published='1998-11-30', AUC=0.75),
+    rows = [chart_row('deepgaze-ii', 'DeepGaze II', probabilistic=True, publication_date='2016-10-05', IG=0.93, AUC=0.88),
+            chart_row('ittikoch', 'Itti & Koch', publication_date='1998-11-30', AUC=0.75),
             chart_row('centerbias', 'Centerbias', baseline='centerbias', IG=0.0, AUC=0.78),
             chart_row('gold-standard', 'Gold standard', baseline='gold_standard', IG=1.32, AUC=0.90)]
     leaderboard = {'rows': rows, 'metric_names': ['IG', 'AUC'], 'metrics': {'IG': {'sortInitialOrder': 'desc'}, 'AUC': {'sortInitialOrder': 'desc'}}}
